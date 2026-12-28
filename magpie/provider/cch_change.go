@@ -38,15 +38,16 @@ func (d *CCHDirectory) Change(action string, fields map[string]string, unrest fu
 	return d.runChange(ctx, action, fields, cchMutation{unrest: unrest})
 }
 
+type cchChangeResult struct {
+	s    CCHSnapshot
+	code string
+}
+
 func (d *CCHDirectory) runChange(ctx context.Context, action string, fields map[string]string, tx cchMutation) (CCHSnapshot, string) {
 	if !d.busy.CompareAndSwap(false, true) {
 		return CCHSnapshot{}, "unavailable"
 	}
-	type result struct {
-		s    CCHSnapshot
-		code string
-	}
-	done := make(chan result, 1)
+	done := make(chan cchChangeResult, 1)
 	partial := make(chan CCHSnapshot, 1)
 	go func() {
 		expected, code := d.commit(ctx, action, fields, tx)
@@ -58,20 +59,30 @@ func (d *CCHDirectory) runChange(ctx context.Context, action string, fields map[
 			}
 		}
 		d.busy.Store(false)
-		done <- result{s, code}
+		done <- cchChangeResult{s, code}
 	}()
+	return d.awaitChange(ctx, done, partial)
+}
+
+func (d *CCHDirectory) awaitChange(ctx context.Context, done <-chan cchChangeResult, partial <-chan CCHSnapshot) (CCHSnapshot, string) {
 	select {
 	case r := <-done:
-		return r.s, r.code
-	case <-ctx.Done():
-		// All persistence checks passed before the manual snapshot was
-		// published. Slow account discovery alone cannot undo that success.
-		select {
-		case s := <-partial:
-			return s, ""
-		default:
-			return CCHSnapshot{}, "uncertain"
+		if ctx.Err() == nil {
+			return r.s, r.code
 		}
+	case <-ctx.Done():
+	}
+	// A fully verified write stays successful if discovery alone timed out.
+	// Never publish a late claim that all account sources were checked.
+	d.mu.Lock()
+	d.invalidateLocked()
+	d.failed = true
+	d.mu.Unlock()
+	select {
+	case s := <-partial:
+		return s, ""
+	default:
+		return CCHSnapshot{}, "uncertain"
 	}
 }
 

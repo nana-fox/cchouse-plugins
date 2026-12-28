@@ -363,3 +363,22 @@ func TestCCHUnsafeArtifacts(t *testing.T) {
 		}
 	}
 }
+
+func TestCCHExpiredWriteResult(t *testing.T) {
+	d := isolateCCH(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 32; i++ {
+		done := make(chan cchChangeResult, 1)
+		done <- cchChangeResult{CCHSnapshot{Complete: true, Models: "empty"}, ""}
+		known := make(chan CCHSnapshot, 1)
+		known <- CCHSnapshot{Revision: "verified", Total: 1, Models: "unknown"}
+		s, code := d.awaitChange(ctx, done, known)
+		if code != "" || s.Complete || s.Revision != "verified" || s.Total != 1 || s.Models != "unknown" {
+			t.Fatal("late complete write result")
+		}
+		if _, code := d.awaitChange(ctx, nil, nil); code != "uncertain" {
+			t.Fatal("unconfirmed commit")
+		}
+	}
+}
