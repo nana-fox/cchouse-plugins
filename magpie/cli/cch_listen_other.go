@@ -2,7 +2,12 @@
 
 package cli
 
-import "errors"
+import (
+	"errors"
+	"net"
+)
+
+func cchChannel(bool) (net.Conn, error) { return nil, nil }
 
 func cchSealListeners() error {
 	return errors.New("cch-plugin requires Linux arm64")
