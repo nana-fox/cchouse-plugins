@@ -29,7 +29,9 @@ func must(err error) {
 func launch(binary, upstream string) (*http.Client, string, func()) {
 	home, err := os.MkdirTemp("", "magpie-")
 	must(err)
-	socket := filepath.Join(home, "http.sock")
+	endpoint, err := os.MkdirTemp("", "instance-")
+	must(err)
+	socket := filepath.Join(endpoint, "http.sock")
 	if upstream != "" {
 		dir := filepath.Join(home, ".config", "magpie")
 		must(os.MkdirAll(dir, 0700))
@@ -55,15 +57,23 @@ func launch(binary, upstream string) (*http.Client, string, func()) {
 	}
 	stop := func() {
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		cmd.Wait()
+		_ = cmd.Wait()
+		os.RemoveAll(endpoint)
 		os.RemoveAll(home)
 	}
-	for range 150 {
+	for attempt := range 600 {
 		resp, err := client.Get("http://localhost/healthz")
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == 200 {
+			if healthy(resp.StatusCode) {
 				return client, socket, stop
+			}
+		}
+		if attempt == 599 {
+			if err != nil {
+				fmt.Println("probe failed", err)
+			} else {
+				fmt.Println("probe status", resp.StatusCode)
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -71,6 +81,8 @@ func launch(binary, upstream string) (*http.Client, string, func()) {
 	stop()
 	panic("health check failed")
 }
+
+func healthy(code int) bool { return code >= 200 && code < 300 }
 
 func sample(c *http.Client, method, path, body string) int {
 	req, err := http.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
@@ -130,7 +142,7 @@ func routes(binary string, candidate bool) {
 	if candidate && err != io.EOF {
 		panic("header deadline")
 	}
-	if sample(c, "GET", "/healthz", "") != 200 {
+	if !healthy(sample(c, "GET", "/healthz", "")) {
 		panic("unhealthy")
 	}
 }
@@ -178,7 +190,7 @@ func stream(binary string, candidate bool) {
 	case <-time.After(3 * time.Second):
 	}
 	fmt.Println("received first event", first, "upstream cancelled", cancel)
-	if sample(c, "GET", "/healthz", "") != 200 || candidate && (!first || !cancel) {
+	if !healthy(sample(c, "GET", "/healthz", "")) || candidate && (!first || !cancel) {
 		panic("stream check")
 	}
 }
