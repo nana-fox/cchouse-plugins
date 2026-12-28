@@ -20,7 +20,7 @@ func addition(s CCHSnapshot) map[string]string {
 
 func changeCCH(t *testing.T, d *CCHDirectory, action string, fields map[string]string, want string) CCHSnapshot {
 	t.Helper()
-	s, code := d.Change(action, fields, func(string) int { return 0 })
+	s, code := d.Change(action, fields, func(string, bool) {})
 	if code != want {
 		t.Fatalf("action %s got code %q want %q", action, code, want)
 	}
@@ -62,6 +62,7 @@ func TestCCHChange(t *testing.T) {
 	renamed := changeCCH(t, d, "save", add, "")
 	add["revision"] = renamed.Revision
 	add["secret"] = "fixture-after"
+	add["base_url"] = cchAnthropic
 	putCCH(t, Path()+".bad-20260101-123456", "fixture-before")
 	putCCH(t, filepath.Join(filepath.Dir(Path()), ".cch-recover-12345678"), "fixture-before")
 	putCCH(t, filepath.Join(filepath.Dir(Path()), ".providers.json.1234"), "fixture-before")
@@ -97,6 +98,7 @@ func TestCCHLegacyAndReset(t *testing.T) {
 	putCCH(t, Path(), seed)
 	s := readCCH(t, d, false, true, 2)
 	f := addition(s)
+	f["base_url"] = cchAnthropic
 	f["id"] = d.id("configured", []byte("legacy"))
 	changeCCH(t, d, "save", f, "invalid")
 	f["id"] = d.id("configured", []byte("plain"))

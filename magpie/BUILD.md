@@ -57,15 +57,27 @@ missing or damaged copy in the private service directory. Reads may tighten
 the directory permissions to 0700. Unsafe backup paths are left alone and
 make the result incomplete. An unsafe main file yields a storage error.
 
-After a successful inspect, `save` accepts the current revision, preset
-`anthropic`, a name (1–64 UTF-8 bytes after trimming), and a secret (1–4096
-visible ASCII bytes). Editing requires the row ID. Omit the secret to keep
-it on edit. Only a single official endpoint is supported. The display label
-in snapshots remains fixed. The API neither verifies the secret nor fetches
-models. Local catalog entries do not establish account access.
+After a successful inspect, `save` requires `revision`, `preset` set to
+`anthropic`, and `name` (1–64 UTF-8 bytes after trimming). Adding a row
+requires `secret` (1–4096 visible ASCII bytes). An omitted `base_url` on
+creation selects the official Anthropic API. Editing requires an existing
+`id`. Omit both `secret` and `base_url` to rename. To replace a secret,
+supply both fields, even for the official API. Changing the destination
+requires a different secret. The caller must show the full normalized
+destination and obtain confirmation before transmitting credentials.
 
-`remove` takes a revision and one configured row ID. A legacy custom row
-can be removed but cannot receive new credentials. Removing a row does
+Send a canonical HTTPS base of at most 2048 bytes, with a lowercase ASCII
+hostname or canonical IP literal, optional nondefault port, and optional
+path prefix. Use brackets for IPv6. Each path segment must consist of
+unreserved ASCII characters. Omit credentials, query, fragment, trailing
+slash, dot segments and API suffixes such as `/v1/messages`. The adapter
+rejects unnormalized values. No request headers, proxy settings or TLS
+overrides are accepted. The API only uses the bundled catalog when adding
+a row. Listing models does not verify the service or secret.
+
+`remove` takes a revision and one configured row ID. Rows outside the
+supported schema can be removed but cannot receive new credentials.
+Removing a row does
 not change client selections or delete unrelated vendor sign-ins.
 `reset` takes an empty body and requires a storage failure on inspect,
 explicit confirmation in the caller and a fresh check for recoverable
@@ -80,7 +92,9 @@ To exercise the inherited stream, cross-compile the probe with
 Run `./managecheck /candidate` as root **only in a fresh offline Linux arm64
 guest** with loopback, procfs, a writable temporary directory, a POSIX shell
 and basic utilities. The candidate runs as uid 1200. The probe uses synthetic
-files, a local HTTP fixture and a stub executable. Discard the guest afterward.
+files, loopback HTTP and HTTPS fixtures and a stub executable. In that guest
+only, map `cch-first.example.com`, `cch-second.example.com` and
+`cch-no-cert.invalid` to 127.0.0.1. Discard the guest afterward.
 
 ## Offline comparison
 

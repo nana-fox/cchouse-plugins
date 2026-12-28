@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -68,6 +70,9 @@ func start(kind int, home string) *service {
 	if os.Geteuid() == 0 {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1200, Gid: 1200}}
 	}
+	if _, err := os.Stat("/tmp/fixture-ca.pem"); err == nil {
+		cmd.Env = append(cmd.Env, "SSL_CERT_FILE=/tmp/fixture-ca.pem")
+	}
 	var logs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
 	if kind > 0 {
@@ -113,7 +118,7 @@ func start(kind int, home string) *service {
 }
 
 func private(s string) {
-	for _, needle := range []string{"example.invalid", "13700000000", "fake-SECRET", "hidden-plan", "private-error"} {
+	for _, needle := range []string{"example.invalid", "13700000000", "fake-SECRET", "hidden-plan", "private-error", "cch-first.example.com", "cch-second.example.com", "cch-no-cert.invalid", "private-route", "private-jump"} {
 		check(!strings.Contains(s, needle), "leaked identity, config or diagnostic")
 	}
 }
@@ -196,6 +201,7 @@ func main() {
 	check(os.Geteuid() == 0 && len(os.Args) == 2, "need root launcher and binary")
 	writes()
 	removeWhileStreaming()
+	recipients()
 	untrusted := exec.Command(os.Args[0], os.Args[1], "untrusted")
 	untrusted.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1200, Gid: 1200}}
 	untrusted.Stdout, untrusted.Stderr = os.Stdout, os.Stderr
@@ -347,6 +353,7 @@ func writes() {
 				check(renamed.Providers[2].ID == fields["id"] && strings.Contains(contents(cfg), "fake-SECRET-before") && strings.Contains(contents(cfg), "Replacement") && strings.Contains(s.list(), prefix), "rename changed identity")
 				fields["revision"] = renamed.Revision
 				fields["secret"] = "fake-SECRET-after"
+				fields["base_url"] = "https://api.anthropic.com"
 				rotated := s.change("save", fields, "").Body
 				check(rotated.Providers[2].ID == fields["id"] && strings.Contains(s.list(), prefix), "rotation changed identity")
 				check(contents(client) == original && contents(settings) == prefs, "write changed client")
@@ -441,4 +448,107 @@ func removeWhileStreaming() {
 	must(err)
 	check(bytes.Contains(tail, []byte("after")) && bytes.Contains(tail, []byte("[DONE]")), "stream interrupted")
 	fmt.Println("active stream survived removal")
+}
+
+// The throwaway guest resolves the three fixture names to loopback.
+// Only the fixture CA is added to the child processes' trust store.
+func recipients() {
+	var unexpected atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { unexpected.Add(1) }))
+	defer other.Close()
+	jump := strings.Replace(other.URL, "127.0.0.1", "cch-second.example.com", 1) + "/private-jump"
+	ca := "/tmp/fixture-ca.pem"
+	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}), 0644))
+	defer os.Remove(ca)
+	for _, scenario := range []string{"redirect", "stream-redirect", "count-redirect", "wrong", "certificate", "connection"} {
+		func() {
+			fmt.Println("recipient", scenario)
+			var attempts, success atomic.Int32
+			up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/private-route-new/v1/messages") && r.Header.Get("x-api-key") == "fake-SECRET-new" {
+					success.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					io.WriteString(w, `{"id":"msg_sample","type":"message","role":"assistant","model":"demo","content":[{"type":"text","text":"accepted"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+					return
+				}
+				if !strings.HasPrefix(r.URL.Path, "/private-route/v1/messages") || r.Header.Get("x-api-key") != "fake-SECRET-old" {
+					unexpected.Add(1)
+					w.WriteHeader(400)
+					return
+				}
+				attempts.Add(1)
+				if scenario == "wrong" {
+					http.Error(w, "model does not support this protocol at "+r.Host+r.URL.Path+" fake-SECRET-old", 400)
+					return
+				}
+				w.Header().Set("Location", jump)
+				w.WriteHeader(307)
+				io.WriteString(w, "see "+jump)
+			}))
+			defer up.Close()
+			host := "cch-first.example.com"
+			if scenario == "certificate" {
+				host = "cch-no-cert.invalid"
+			}
+			if scenario == "connection" {
+				up.Close()
+			}
+			base := strings.Replace(up.URL, "127.0.0.1", host, 1)
+			s := launch(syscall.SOCK_STREAM)
+			defer s.stop()
+			s.client.Timeout = 12 * time.Second
+			snap := s.read("inspect", true, 0).Body
+			fields := map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": "fake-SECRET-old", "base_url": base + "/private-route"}
+			added := s.change("save", fields, "").Body
+			check(added.Total == 1 && added.Providers[0].Name == "自定义服务" && added.Models == "unknown", "custom row")
+			var list struct{ Data []struct{ ID string } }
+			must(json.Unmarshal([]byte(s.list()), &list))
+			check(len(list.Data) > 0 && attempts.Load() == 0, "address was probed or no catalog")
+			model := list.Data[0].ID
+			post := func(ok bool) {
+				path := "/v1/messages"
+				if scenario == "count-redirect" {
+					path += "/count_tokens"
+				}
+				request := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"ping"}],"max_tokens":32,"stream":%t}`, model, scenario == "stream-redirect")
+				res, err := s.client.Post("http://plugin"+path, "application/json", strings.NewReader(request))
+				must(err)
+				defer res.Body.Close()
+				data, err := io.ReadAll(res.Body)
+				must(err)
+				private(string(data))
+				private(fmt.Sprint(res.Header))
+				if ok {
+					check(res.StatusCode == 200 && strings.Contains(string(data), "accepted"), "new endpoint not used")
+				} else {
+					check(res.StatusCode >= 400, "refusal not classified")
+				}
+			}
+			post(false)
+			check(unexpected.Load() == 0, "credential misdirected")
+			if scenario != "certificate" && scenario != "connection" {
+				check(attempts.Load() > 0, "missing attempt")
+			}
+			if scenario == "wrong" {
+				fields["revision"], fields["id"] = added.Revision, added.Providers[0].ID
+				fields["base_url"] = base + "/private-route-new"
+				s.change("save", fields, "invalid")
+				fields["secret"] = "fake-SECRET-new"
+				replaced := s.change("save", fields, "").Body
+				check(replaced.Providers[0].ID == fields["id"], "moved id")
+				post(true)
+				check(success.Load() > 0 && unexpected.Load() == 0, "changed destination")
+			}
+			time.Sleep(300 * time.Millisecond)
+			cfg := s.home + "/.config/magpie/providers.json"
+			must(filepath.Walk(s.home, func(path string, info os.FileInfo, err error) error {
+				must(err)
+				if info.Mode().IsRegular() && path != cfg && path != cfg+".bak" {
+					private(contents(path))
+				}
+				return nil
+			}))
+		}()
+	}
+	fmt.Println("HTTPS recipient checks passed")
 }

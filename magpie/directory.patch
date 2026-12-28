@@ -117,3 +117,47 @@ index 44619cc..bef9a34 100644
 +	if cchActive == nil && agent == "copilot" && renameDue() && slices.ContainsFunc(ls, func(l savedLogin) bool { return l.was != "" }) {
  		if look {
  			return ls, true
+diff --git a/internal/provider/plugins.go b/internal/provider/plugins.go
+--- a/internal/provider/plugins.go
++++ b/internal/provider/plugins.go
+@@ -1253,4 +1253,7 @@
+ // of the account's own pass no transport that would.
+ func (p Provider) Do(client *http.Client, req *http.Request) (*http.Response, error) {
++	if p.CCHManaged() {
++		return p.cchRequest(client, req)
++	}
+ 	if ctx := req.Context(); probelog.Pending(ctx) {
+ 		start := time.Now()
+diff --git a/internal/provider/provider.go b/internal/provider/provider.go
+--- a/internal/provider/provider.go
++++ b/internal/provider/provider.go
+@@ -3021,4 +3021,7 @@
+ // can't tell: it can be given to another vendor or account later.
+ func (p Provider) Where() string {
++	if p.CCHManaged() {
++		return ""
++	}
+ 	h := p.Host()
+ 	if p.Account != nil && p.Account.User != "" {
+diff --git a/internal/gateway/gateway.go b/internal/gateway/gateway.go
+--- a/internal/gateway/gateway.go
++++ b/internal/gateway/gateway.go
+@@ -11986,4 +11986,7 @@
+ // protocol" says which protocol, and what to set (#1215).
+ func wrongAPINote(p provider.Provider, model string, res *http.Response, body []byte) string {
++	if p.CCHManaged() {
++		return ""
++	}
+ 	note := ""
+ 	if res != nil && res.Request != nil && res.Request.URL != nil {
+diff --git a/internal/gateway/wire_headers.go b/internal/gateway/wire_headers.go
+--- a/internal/gateway/wire_headers.go
++++ b/internal/gateway/wire_headers.go
+@@ -60,4 +60,7 @@
+ // them. A GET (a model list, a page) has none: it is no call.
+ func headerLogged(h http.Handler) http.Handler {
++	if provider.CCHRunning() {
++		return h
++	}
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+ 		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {

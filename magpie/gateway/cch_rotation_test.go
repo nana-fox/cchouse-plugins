@@ -43,18 +43,25 @@ func TestCCHRotateCreditRest(t *testing.T) {
 	}
 	assertFirst("two")
 	fields := map[string]string{"revision": initial.Revision, "id": initial.Providers[0].ID, "preset": "anthropic", "name": "changed"}
-	next, code := d.Change("save", fields, s.UnrestAll)
+	next, code := d.Change("save", fields, s.CCHCredentialChanged)
 	if _, ok := RestOf("one"); !ok || code != "" {
 		t.Fatal("rename cleared cooldown")
 	}
 	assertFirst("two")
 	fields["revision"] = next.Revision
 	fields["secret"] = "fixture-new"
-	_, code = d.Change("save", fields, s.UnrestAll)
+	fields["base_url"] = "https://relay.invalid/tenant"
+	s.markUnfit("one", "demo", provider.Anthropic)
+	s.markNoChannel("one", "other", provider.Anthropic)
+	s.markUnfit("two", "demo", provider.Anthropic)
+	_, code = d.Change("save", fields, s.CCHCredentialChanged)
 	if _, ok := RestOf("one"); ok || code != "" {
 		t.Fatal("credential rotation did not clear cooldown")
 	}
 	assertFirst("one")
+	if !s.fits("one", "demo", provider.Anthropic) || !s.fits("one", "other", provider.Anthropic) || s.fits("two", "demo", provider.Anthropic) {
+		t.Fatal("protocol state not scoped to the changed endpoint")
+	}
 	restingUntil.Lock()
 	restingUntil.m, restingUntil.note = map[string]time.Time{}, map[string]Rest{}
 	restingUntil.Unlock()

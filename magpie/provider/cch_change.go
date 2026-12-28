@@ -19,7 +19,7 @@ const cchAnthropic = "https://api.anthropic.com"
 // A snapshot cannot race a timed-out writer. The worker, not its caller,
 // owns busy until the last potentially blocking filesystem operation ends.
 type cchMutation struct {
-	unrest func(string) int
+	unrest func(string, bool)
 	before func(string) error
 }
 
@@ -32,7 +32,7 @@ func (tx cchMutation) check(ctx context.Context, stage string) error {
 	return ctx.Err()
 }
 
-func (d *CCHDirectory) Change(action string, fields map[string]string, unrest func(string) int) (CCHSnapshot, string) {
+func (d *CCHDirectory) Change(action string, fields map[string]string, unrest func(string, bool)) (CCHSnapshot, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
 	defer cancel()
 	return d.runChange(ctx, action, fields, cchMutation{unrest: unrest})
@@ -130,7 +130,7 @@ func cchObject(b []byte) (map[string]json.RawMessage, bool) {
 // headers. Unknown fields on other rows stay intact.
 func cchEditable(p Provider, raw json.RawMessage) bool {
 	obj, ok := cchObject(raw)
-	if !ok || p.Preset != "anthropic" || p.Anthropic != cchAnthropic {
+	if !ok || p.Preset != "anthropic" || !cchEndpoint(p.Anthropic) {
 		return false
 	}
 	for k := range obj {
@@ -194,6 +194,13 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 			(!edit && !present) || (present && !cchSecret(key)) {
 			return nil, "", "invalid"
 		}
+		base, supplied := fields["base_url"]
+		if !edit && !supplied {
+			base = cchAnthropic
+		}
+		if (edit && present != supplied) || (supplied && !cchEndpoint(base)) {
+			return nil, "", "invalid"
+		}
 		var row map[string]json.RawMessage
 		if edit {
 			p := f.Providers[idx]
@@ -201,6 +208,9 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 				return nil, "", "invalid"
 			}
 			row, _ = cchObject(rows[idx])
+			if supplied && base != p.Anthropic && strings.TrimSpace(p.Key) == key {
+				return nil, "", "invalid"
+			}
 			if present && strings.TrimSpace(p.Key) != key {
 				rotated = normalize(p).ID
 			}
@@ -210,13 +220,13 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 			internal := "anthropic-" + hex.EncodeToString(nonce[:])
 			row = map[string]json.RawMessage{"preset": []byte(`"anthropic"`), "catalog": []byte(`"anthropic"`)}
 			row["id"], _ = json.Marshal(internal)
-			row["anthropic"], _ = json.Marshal(cchAnthropic)
 			idx = len(rows)
 			rows = append(rows, nil)
 		}
 		if present {
+			row["anthropic"], _ = json.Marshal(base)
 			for i, p := range f.Providers {
-				if i == idx || !strings.EqualFold(strings.TrimRight(strings.TrimSpace(p.Anthropic), "/"), cchAnthropic) {
+				if i == idx || normalize(p).Anthropic != base {
 					continue
 				}
 				for _, other := range p.Keys {
@@ -388,7 +398,12 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 	}
 	Changed()
 	if rotated != "" {
-		tx.unrest(rotated)
+		for _, p := range f.Providers {
+			if normalize(p).ID == rotated {
+				tx.unrest(rotated, p.Anthropic != fields["base_url"])
+				break
+			}
+		}
 	}
 	if tx.check(ctx, "verify") != nil || cchPurge(ctx) != nil || !cchSame(path, data) || !cchSame(path+".bak", data) {
 		return "", "uncertain"

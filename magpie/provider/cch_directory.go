@@ -62,7 +62,7 @@ func (d *CCHDirectory) id(domain string, data []byte) string {
 func cchLabel(p Provider) (string, string, string) {
 	if p.Account == nil {
 		name := map[string]string{"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google", "openrouter": "OpenRouter", "deepseek": "DeepSeek"}[p.Preset]
-		if name == "" {
+		if name == "" || (p.Preset == "anthropic" && p.Anthropic != cchAnthropic) {
 			name = "自定义服务"
 		}
 		return name, "configured", "api"
@@ -81,15 +81,18 @@ func cchLabel(p Provider) (string, string, string) {
 // local even on that separate surface. assembleProviders owns the slice.
 func cchGatewayProviders(all []Provider) []Provider {
 	if cchActive != nil {
-		n := 0
+		names := map[string]int{}
 		for i, p := range all {
-			if p.Account != nil || p.Preset != "anthropic" {
+			if p.Account != nil {
 				continue
 			}
-			n++
-			all[i].Name = "Anthropic"
-			if n > 1 {
-				all[i].Name += " " + strconv.Itoa(n)
+			name, _, _ := cchLabel(p)
+			names[name]++
+			if p.Preset == "anthropic" {
+				all[i].Name = name
+				if names[name] > 1 {
+					all[i].Name += " " + strconv.Itoa(names[name])
+				}
 			}
 		}
 	}

@@ -26,7 +26,7 @@ func (op cchOp) valid() bool {
 		for key := range op.fields {
 			switch key {
 			case "revision", "id":
-			case "preset", "name", "secret":
+			case "preset", "name", "secret", "base_url":
 				if op.action != "save" {
 					return false
 				}
