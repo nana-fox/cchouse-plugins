@@ -471,6 +471,7 @@ func recipients() {
 			defer cases.Done()
 			fmt.Println("recipient", scenario)
 			var attempts, success atomic.Int32
+			key := "fake-SECRET-old-" + scenario
 			up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/private-route-new/v1/messages") && r.Header.Get("x-api-key") == "fake-SECRET-new" {
 					success.Add(1)
@@ -478,14 +479,14 @@ func recipients() {
 					io.WriteString(w, `{"id":"msg_sample","type":"message","role":"assistant","model":"demo","content":[{"type":"text","text":"accepted"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
 					return
 				}
-				if !strings.HasPrefix(r.URL.Path, "/private-route/v1/messages") || r.Header.Get("x-api-key") != "fake-SECRET-old" {
+				if !strings.HasPrefix(r.URL.Path, "/private-route/v1/messages") || r.Header.Get("x-api-key") != key {
 					unexpected.Add(1)
 					w.WriteHeader(400)
 					return
 				}
 				attempts.Add(1)
 				if scenario == "wrong" {
-					http.Error(w, "model does not support this protocol at "+r.Host+r.URL.Path+" fake-SECRET-old", 400)
+					http.Error(w, "model does not support this protocol at "+r.Host+r.URL.Path+" "+key, 400)
 					return
 				}
 				w.Header().Set("Location", jump)
@@ -507,7 +508,7 @@ func recipients() {
 			defer s.stop()
 			s.client.Timeout = 95 * time.Second
 			snap := s.read("inspect", true, 0).Body
-			fields := map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": "fake-SECRET-old", "base_url": base + "/private-route"}
+			fields := map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": key, "base_url": base + "/private-route"}
 			added := s.change("save", fields, "").Body
 			check(added.Total == 1 && added.Providers[0].Name == "自定义服务" && added.Models == "unknown", "custom row")
 			var list struct{ Data []struct{ ID string } }
@@ -530,13 +531,28 @@ func recipients() {
 				fmt.Println("recipient response", scenario, res.StatusCode, "attempts", attempts.Load(), "accepted", success.Load(), "unexpected", unexpected.Load(), "sse error", bytes.Contains(data, []byte("event: error")))
 				if ok {
 					check(res.StatusCode == 200 && strings.Contains(string(data), "accepted"), "new endpoint not used")
+				} else if scenario == "stream-redirect" && res.StatusCode == http.StatusOK {
+					// Once a keepalive commits the headers, the gateway reports
+					// the refusal as a terminal Anthropic error event.
+					check(strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream"), "expected SSE")
+					stream := strings.TrimSpace(string(data))
+					_, tail, found := strings.Cut(stream, "event: error\ndata: ")
+					var failure struct {
+						Type  string
+						Error struct{ Type, Message string }
+					}
+					check(found && !strings.Contains(stream, "event: content_block") && !strings.Contains(stream, "event: message_stop") &&
+						json.Unmarshal([]byte(tail), &failure) == nil && failure.Type == "error" &&
+						failure.Error.Type == "api_error" && failure.Error.Message != "", "missing terminal refusal")
 				} else {
 					check(res.StatusCode >= 400, "refusal not classified")
 				}
 			}
 			post(false)
 			check(unexpected.Load() == 0, "credential misdirected")
-			if scenario != "certificate" && scenario != "connection" {
+			if scenario == "certificate" || scenario == "connection" {
+				check(attempts.Load() == 0, "unexpected HTTP request")
+			} else {
 				check(attempts.Load() > 0, "missing attempt")
 			}
 			if scenario == "wrong" {
