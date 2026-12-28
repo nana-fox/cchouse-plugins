@@ -13,8 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// There are no configuration writers in extension mode. Serialize recovery
-// with the initial read; never let a broken main file look like first use.
+// Recovery and the dedicated management writer share one critical section.
 var cchStorage sync.Mutex
 var errCCHStorage = errors.New("storage")
 
@@ -23,12 +22,16 @@ func cchOwned(fi os.FileInfo) bool {
 	return ok && int(stat.Uid) == os.Geteuid()
 }
 
+func cchPrivate(st os.FileInfo) bool {
+	return st.Mode().IsRegular() && cchOwned(st) && st.Mode().Perm() == 0600 && st.Sys().(*syscall.Stat_t).Nlink == 1 && st.Size() <= 8<<20
+}
+
 func cchReadFile(path string, private bool) ([]byte, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || (private && (!cchOwned(st) || st.Mode().Perm() != 0600 || st.Sys().(*syscall.Stat_t).Nlink != 1)) {
+	if !st.Mode().IsRegular() || (private && !cchPrivate(st)) {
 		return nil, errCCHStorage
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
@@ -49,14 +52,20 @@ func cchReadFile(path string, private bool) ([]byte, error) {
 }
 
 func cchReplace(path string, data []byte) error {
+	_, err := cchPublish(path, data, nil)
+	return err
+}
+
+// The callback runs after syncing the stage, immediately before rename.
+func cchPublish(path string, data []byte, check func() error) (renamed bool, err error) {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer dir.Close()
 	tmp, err := os.CreateTemp(dir.Name(), ".cch-recover-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
@@ -65,12 +74,17 @@ func cchReplace(path string, data []byte) error {
 	}
 	closeErr := tmp.Close()
 	if err != nil || closeErr != nil {
-		return errCCHStorage
+		return false, errCCHStorage
+	}
+	if check != nil {
+		if err = check(); err != nil {
+			return false, err
+		}
 	}
 	if err = os.Rename(tmp.Name(), path); err != nil {
-		return err
+		return false, err
 	}
-	return dir.Sync()
+	return true, dir.Sync()
 }
 
 func cchConfig(b []byte) (file, bool) {
@@ -103,25 +117,52 @@ func cchUnique(f file) bool {
 func cchRecover() (file, bool, error) {
 	cchStorage.Lock()
 	defer cchStorage.Unlock()
-	path := Path()
-	home, _ := os.UserHomeDir()
-	if path != filepath.Join(home, ".config", "magpie", "providers.json") {
-		return file{}, false, errCCHStorage
+	return cchRecoverLocked()
+}
+
+func cchSyncParent(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
 	}
-	for _, dir := range []string{filepath.Join(home, ".config"), filepath.Dir(path)} {
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func cchDirs(create bool) error {
+	path := Path()
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || path != filepath.Join(home, ".config", "magpie", "providers.json") {
+		return errCCHStorage
+	}
+	for _, dir := range []string{home, filepath.Join(home, ".config"), filepath.Dir(path)} {
 		st, err := os.Lstat(dir)
-		if os.IsNotExist(err) {
-			return file{}, true, nil
+		if os.IsNotExist(err) && dir != home {
+			if !create {
+				return nil
+			}
+			if os.Mkdir(dir, 0700) != nil || cchSyncParent(dir) != nil {
+				return errCCHStorage
+			}
+			continue
 		}
 		if err != nil || !st.IsDir() || !cchOwned(st) || st.Mode().Perm()&0022 != 0 {
-			return file{}, false, errCCHStorage
+			return errCCHStorage
 		}
 		if dir == filepath.Dir(path) && st.Mode().Perm() != 0700 {
 			if os.Chmod(dir, 0700) != nil {
-				return file{}, false, errCCHStorage
+				return errCCHStorage
 			}
 		}
 	}
+	return nil
+}
+
+func cchRecoverLocked() (file, bool, error) {
+	if err := cchDirs(false); err != nil {
+		return file{}, false, err
+	}
+	path := Path()
 	main, e1 := cchReadFile(path, true)
 	backup, e2 := cchReadFile(path+".bak", true)
 	if os.IsNotExist(e1) && os.IsNotExist(e2) {

@@ -62,7 +62,7 @@ func (d *CCHDirectory) id(domain string, data []byte) string {
 func cchLabel(p Provider) (string, string, string) {
 	if p.Account == nil {
 		name := map[string]string{"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google", "openrouter": "OpenRouter", "deepseek": "DeepSeek"}[p.Preset]
-		if name == "" {
+		if name == "" || (p.Preset == "anthropic" && p.Anthropic != cchAnthropic) {
 			name = "自定义服务"
 		}
 		return name, "configured", "api"
@@ -75,6 +75,26 @@ func cchLabel(p Provider) (string, string, string) {
 		return name, "discovered", "api"
 	}
 	return name, "discovered", "subscription"
+}
+
+// The gateway copies provider names into model labels. Keep user input
+// local even on that separate surface. assembleProviders owns the slice.
+func cchGatewayProviders(all []Provider) []Provider {
+	if cchActive != nil {
+		names := map[string]int{}
+		for i, p := range all {
+			if p.Account != nil {
+				continue
+			}
+			name, _, _ := cchLabel(p)
+			names[name]++
+			all[i].Name = name
+			if names[name] > 1 {
+				all[i].Name += " " + strconv.Itoa(names[name])
+			}
+		}
+	}
+	return all
 }
 
 func (d *CCHDirectory) render(rev string, all []Provider, complete bool) CCHSnapshot {
@@ -126,7 +146,7 @@ func (d *CCHDirectory) Snapshot(force bool) (CCHSnapshot, string) {
 	done := make(chan result, 1)
 	partial := make(chan CCHSnapshot, 1)
 	go func() {
-		s, code := d.collect(ctx, force, partial)
+		s, code := d.collect(ctx, force, partial, "")
 		d.busy.Store(false)
 		done <- result{s, code}
 	}()
@@ -150,7 +170,7 @@ func (d *CCHDirectory) Snapshot(force bool) (CCHSnapshot, string) {
 	}
 }
 
-func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- CCHSnapshot) (CCHSnapshot, string) {
+func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- CCHSnapshot, expected string) (CCHSnapshot, string) {
 	if force {
 		Changed()
 	}
@@ -165,6 +185,9 @@ func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- C
 		return CCHSnapshot{}, "storage"
 	}
 	rev := d.id("manual", raw)
+	if expected != "" && expected != rev {
+		return CCHSnapshot{}, "uncertain"
+	}
 	partial <- d.render(rev, assembleProviders(own, nil), false)
 	accounts, known := d.discover(ctx, own, force)
 	if force {
