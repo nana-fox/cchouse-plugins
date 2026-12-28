@@ -30,7 +30,7 @@ func cchAllowed(r *http.Request) bool {
 		return false
 	}
 	switch r.Method + " " + path {
-	case "GET /v1/models", "POST /v1/chat/completions", "POST /v1/responses":
+	case "GET /v1/models", "POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/compact":
 		return !hasQuery
 	case "POST /v1/messages", "POST /v1/messages/count_tokens":
 		return !hasQuery || query == "beta=true"
