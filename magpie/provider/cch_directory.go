@@ -126,7 +126,7 @@ func (d *CCHDirectory) Snapshot(force bool) (CCHSnapshot, string) {
 	done := make(chan result, 1)
 	partial := make(chan CCHSnapshot, 1)
 	go func() {
-		s, code := d.collect(ctx, force, partial)
+		s, code := d.collect(ctx, force, partial, "")
 		d.busy.Store(false)
 		done <- result{s, code}
 	}()
@@ -150,7 +150,7 @@ func (d *CCHDirectory) Snapshot(force bool) (CCHSnapshot, string) {
 	}
 }
 
-func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- CCHSnapshot) (CCHSnapshot, string) {
+func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- CCHSnapshot, expected string) (CCHSnapshot, string) {
 	if force {
 		Changed()
 	}
@@ -165,6 +165,9 @@ func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- C
 		return CCHSnapshot{}, "storage"
 	}
 	rev := d.id("manual", raw)
+	if expected != "" && expected != rev {
+		return CCHSnapshot{}, "uncertain"
+	}
 	partial <- d.render(rev, assembleProviders(own, nil), false)
 	accounts, known := d.discover(ctx, own, force)
 	if force {

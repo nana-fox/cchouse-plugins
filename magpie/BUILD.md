@@ -40,8 +40,8 @@ A successful health check gives no assurance of model access.
 
 The manifest also passes `--cch-manage-v1`. The launcher can supply fd 3,
 a connected Unix stream with a root peer. Missing or mismatched descriptors
-leave inference running. The stream accepts only `inspect` and `recheck`,
-with increasing sequence numbers starting at 1 and an empty JSON body.
+leave inference running. The stream starts with `inspect` or `recheck` and an empty
+JSON body. Sequence numbers start at 1 and increase strictly.
 Requests and replies include a final LF and are limited to 16 and 64 KiB.
 Malformed input closes the stream. The HTTP routes do not expose this API.
 
@@ -56,6 +56,24 @@ Recovery prefers a valid main configuration over its backup and repairs a
 missing or damaged copy in the private service directory. Reads may tighten
 the directory permissions to 0700. Unsafe backup paths are left alone and
 make the result incomplete. An unsafe main file yields a storage error.
+
+After a successful inspect, `save` accepts the current revision, preset
+`anthropic`, a name (1–64 UTF-8 bytes after trimming), and a secret (1–4096
+visible ASCII bytes). Editing requires the row ID. Omit the secret to keep
+it on edit. Only a single official endpoint is supported. The display label
+in snapshots remains fixed. The API neither verifies the secret nor fetches
+models. Local catalog entries do not establish account access.
+
+`remove` takes a revision and one configured row ID. A legacy custom row
+can be removed but cannot receive new credentials. Removing a row does
+not change client selections or delete unrelated vendor sign-ins.
+`reset` takes an empty body and requires a storage failure on inspect,
+explicit confirmation in the caller and a fresh check for recoverable
+copies. It is refused for unsafe files. A write replaces the private backup
+before the primary. Read again after a stale or uncertain result. Never
+replay a write automatically. Only the private launcher stream can write.
+Hosts must check that the installed package implements writes before
+offering these actions.
 
 To exercise the inherited stream, cross-compile the probe with
 `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -o managecheck magpie/managecheck/main_linux.go`.

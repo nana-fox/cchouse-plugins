@@ -13,8 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// There are no configuration writers in extension mode. Serialize recovery
-// with the initial read; never let a broken main file look like first use.
+// Recovery and the dedicated management writer share one critical section.
 var cchStorage sync.Mutex
 var errCCHStorage = errors.New("storage")
 
@@ -49,6 +48,11 @@ func cchReadFile(path string, private bool) ([]byte, error) {
 }
 
 func cchReplace(path string, data []byte) error {
+	return cchPublish(path, data, nil)
+}
+
+// The callback runs after syncing the stage, immediately before rename.
+func cchPublish(path string, data []byte, check func() error) error {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -66,6 +70,11 @@ func cchReplace(path string, data []byte) error {
 	closeErr := tmp.Close()
 	if err != nil || closeErr != nil {
 		return errCCHStorage
+	}
+	if check != nil {
+		if err = check(); err != nil {
+			return err
+		}
 	}
 	if err = os.Rename(tmp.Name(), path); err != nil {
 		return err
@@ -103,25 +112,52 @@ func cchUnique(f file) bool {
 func cchRecover() (file, bool, error) {
 	cchStorage.Lock()
 	defer cchStorage.Unlock()
+	return cchRecoverLocked()
+}
+
+func cchSyncParent(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func cchDirs(create bool) error {
 	path := Path()
 	home, _ := os.UserHomeDir()
 	if path != filepath.Join(home, ".config", "magpie", "providers.json") {
-		return file{}, false, errCCHStorage
+		return errCCHStorage
 	}
 	for _, dir := range []string{filepath.Join(home, ".config"), filepath.Dir(path)} {
 		st, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
-			return file{}, true, nil
+			if !create {
+				return nil
+			}
+			if os.Mkdir(dir, 0700) != nil || cchSyncParent(dir) != nil {
+				return errCCHStorage
+			}
+			continue
 		}
 		if err != nil || !st.IsDir() || !cchOwned(st) || st.Mode().Perm()&0022 != 0 {
-			return file{}, false, errCCHStorage
+			return errCCHStorage
 		}
 		if dir == filepath.Dir(path) && st.Mode().Perm() != 0700 {
 			if os.Chmod(dir, 0700) != nil {
-				return file{}, false, errCCHStorage
+				return errCCHStorage
 			}
 		}
 	}
+	return nil
+}
+
+func cchRecoverLocked() (file, bool, error) {
+	if err := cchDirs(false); err != nil {
+		return file{}, false, err
+	}
+	path := Path()
 	main, e1 := cchReadFile(path, true)
 	backup, e2 := cchReadFile(path+".bak", true)
 	if os.IsNotExist(e1) && os.IsNotExist(e2) {

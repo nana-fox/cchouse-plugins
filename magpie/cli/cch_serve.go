@@ -38,8 +38,11 @@ func runCCHPlugin(args []string) error {
 		return err
 	}
 	directory := provider.StartCCHDirectory()
+	gw := gateway.New()
 	if channel != nil {
-		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) })
+		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) }, func(action string, fields map[string]string) (any, string) {
+			return directory.Change(action, fields, gw.UnrestAll)
+		})
 	}
-	return cchServer(gateway.New().Handler()).Serve(l)
+	return cchServer(gw.Handler()).Serve(l)
 }

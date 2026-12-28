@@ -25,11 +25,13 @@ func must(err error) {
 		panic(err)
 	}
 }
+
 func check(ok bool, why string) {
 	if !ok {
 		panic(why)
 	}
 }
+
 func put(path, data string, mode os.FileMode) {
 	must(os.WriteFile(path, []byte(data), mode))
 	must(os.Chown(path, 1200, 1200))
@@ -45,6 +47,7 @@ type service struct {
 }
 
 func launch(kind int) *service { return start(kind, "") }
+
 func start(kind int, home string) *service {
 	if home == "" {
 		var err error
@@ -140,6 +143,7 @@ func (s *service) send(action string) {
 	_, err := fmt.Fprintf(s.conn, "{\"seq\":%d,\"action\":%q,\"body\":{}}\n", s.seq, action)
 	must(err)
 }
+
 func (s *service) receive(complete bool, total int) reply {
 	line, err := s.reader.ReadString('\n')
 	must(err)
@@ -151,6 +155,7 @@ func (s *service) receive(complete bool, total int) reply {
 	}
 	return r
 }
+
 func (s *service) read(action string, complete bool, total int) reply {
 	s.send(action)
 	return s.receive(complete, total)
@@ -277,6 +282,7 @@ func (s *service) change(action string, fields map[string]string, want string) r
 }
 
 func contents(path string) string { b, err := os.ReadFile(path); must(err); return string(b) }
+
 func (s *service) list() string {
 	res, err := s.client.Get("http://plugin/v1/models")
 	must(err)
@@ -287,6 +293,7 @@ func (s *service) list() string {
 	private(string(b))
 	return string(b)
 }
+
 func writes() {
 	const providers = `{"providers":[{"id":"first","name":"First","chat":"http://127.0.0.1:18181/v1","models":["gpt-5"]},{"id":"second","name":"Second","chat":"http://127.0.0.1:18181/v1","models":["gpt-5"]}]}`
 	const prefs = `{"picksJoin":["claude"],"pickedModels":{"claude":["first/gpt-5"]}}`
