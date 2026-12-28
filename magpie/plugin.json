@@ -1,0 +1,47 @@
+{
+  "schema": 0,
+  "id": "magpie",
+  "name": "Magpie",
+  "version": "0.1.6071",
+  "description": "Multi-provider LLM gateway running inside the isolated account VM",
+  "arch": "linux-arm64",
+  "entry": "bin/magpie",
+  "args": [
+    "cch-plugin"
+  ],
+  "health": {
+    "path": "/healthz",
+    "interval_ms": 5000
+  },
+  "http": {
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "path_prefixes": [
+      "/v1/"
+    ],
+    "extra_request_headers": [
+      "anthropic-version",
+      "anthropic-beta",
+      "x-magpie-serving",
+      "x-magpie-prices",
+      "x-magpie-deciders",
+      "x-magpie-drawers",
+      "x-magpie-videomakers"
+    ],
+    "response_types": [
+      "application/json",
+      "text/event-stream"
+    ]
+  },
+  "capabilities": [
+    "http",
+    "sse"
+  ],
+  "resources": {
+    "memory_max_mib": 512,
+    "cpu_max_pct": 100,
+    "pids_max": 128
+  }
+}
