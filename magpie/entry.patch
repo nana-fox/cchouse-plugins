@@ -15,13 +15,18 @@
  	// resolv.conf and asks this machine's port 53, where nothing answers
 --- a/internal/gateway/claude_subscription.go
 +++ b/internal/gateway/claude_subscription.go
-@@ -1086,4 +1086,9 @@
- // startRun is start's Claude Code, from the saved session from when set.
- func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, configDir, owner string, from *savedSession) (*subscriptionRun, <-chan Event, error) {
-+	// This launcher has no TCP callback server. Never offer tools that
-+	// would send arguments to an unrelated process on the default port.
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" && len(req.Tools) != 0 {
-+		return nil, nil, errors.New("Claude subscription tool callbacks unavailable in cch-plugin")
+@@ -8604,6 +8604,13 @@
+ 		req.Tools = append(slices.Clone(req.Tools), advisorToolDef())
+ 	}
+-
++
++	// Check all tools, including synthesized ones, before reusing or starting
++	// a run. The socket launcher has no TCP server for the tool callback.
++	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && len(req.Tools) != 0 {
++		const reason = "Claude subscription tool callbacks unavailable in cch-plugin"
++		return writeError(w, from, 400, reason), reason
 +	}
- 	binary, err := claudeBinary()
- 	if err != nil {
++
+ 	// Register before claiming a run or sending this turn. A replacement
+ 	// can arrive as soon as the client disconnects, even during start.
+ 	var checkpoint *cancelTurn

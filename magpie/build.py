@@ -72,12 +72,15 @@ def main():
         if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src).strip() != REV.encode():
             raise SystemExit("unexpected upstream revision")
         run("git", "apply", "--whitespace=error", HERE / "entry.patch")
-        for file in sorted((HERE / "cli").glob("*.go")):
-            with (src / "internal/cli" / file.name).open("xb") as dest:
-                dest.write(file.read_bytes())
+        for package_name in ("cli", "gateway"):
+            for file in sorted((HERE / package_name).glob("*.go")):
+                with (src / "internal" / package_name / file.name).open("xb") as dest:
+                    dest.write(file.read_bytes())
         if args.test:
             run("go", "test", "-p", "2", "-race", "-count=1",
                 "./internal/cli/cch_plugin.go", "./internal/cli/cch_plugin_test.go")
+            run("go", "test", "-p", "2", "-count=1", "-mod=readonly",
+                "-tags=nogui,grpcnotrace", "-run=^TestCCH", "./internal/cli", "./internal/gateway")
         binary = Path(temp) / "magpie"
         env.update(CGO_ENABLED="0", GOOS="linux", GOARCH="arm64", GOARM64="v8.0")
         run("go", "build", "-p", "2", "-mod=readonly", "-buildvcs=false", "-trimpath",

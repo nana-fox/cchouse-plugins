@@ -64,6 +64,7 @@ func TestCCHMalformed(t *testing.T) {
 	for _, edit := range []func(*http.Request){
 		func(r *http.Request) { r.URL.Path = "/v1/magpie/keys" },
 		func(r *http.Request) { r.Header.Set("Upgrade", "websocket") },
+		func(r *http.Request) { r.Header.Set("Content-Encoding", "gzip") },
 		func(r *http.Request) { r.ContentLength = 8<<20 + 1 },
 	} {
 		r := httptest.NewRequest("POST", "/v1/messages", nil)
@@ -107,7 +108,8 @@ func TestCCHLaunch(t *testing.T) {
 func TestCCHStreamCancel(t *testing.T) {
 	const clients = 16
 	done := make(chan struct{}, clients)
-	h := newCCHPluginHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := cchServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: first\n\n")
 		w.(http.Flusher).Flush()
@@ -125,7 +127,8 @@ func TestCCHStreamCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: h}
+	// A silent stream must outlive the deadline for reading headers.
+	srv.ReadHeaderTimeout = 100 * time.Millisecond
 	defer srv.Close()
 	go srv.Serve(listener)
 	var wg sync.WaitGroup

@@ -2,9 +2,7 @@ package cli
 
 import (
 	"net"
-	"net/http"
 	"os"
-	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
 )
@@ -27,14 +25,5 @@ func runCCHPlugin(args []string) error {
 	if err := cchSealListeners(); err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler:                      newCCHPluginHandler(gateway.New().Handler()),
-		DisableGeneralOptionsHandler: true,
-		MaxHeaderBytes:               16 << 10,
-		ReadHeaderTimeout:            10 * time.Second,
-		ReadTimeout:                  60 * time.Second,
-		// No absolute write deadline on an SSE response.
-	}
-	srv.SetKeepAlivesEnabled(false)
-	return srv.Serve(l)
+	return cchServer(gateway.New().Handler()).Serve(l)
 }

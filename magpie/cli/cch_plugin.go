@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func cchSocket(args []string) (string, error) {
@@ -25,7 +26,7 @@ func cchSocket(args []string) (string, error) {
 func cchAllowed(r *http.Request) bool {
 	path, query, hasQuery := strings.Cut(r.RequestURI, "?")
 	if path != r.URL.Path || r.URL.RawPath != "" || query != r.URL.RawQuery ||
-		r.Header.Get("Upgrade") != "" {
+		r.Header.Get("Upgrade") != "" || r.Header.Get("Content-Encoding") != "" {
 		return false
 	}
 	switch r.Method + " " + path {
@@ -60,4 +61,17 @@ func newCCHPluginHandler(next http.Handler) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func cchServer(next http.Handler) *http.Server {
+	srv := &http.Server{
+		Handler:                      newCCHPluginHandler(next),
+		DisableGeneralOptionsHandler: true,
+		MaxHeaderBytes:               16 << 10,
+		ReadHeaderTimeout:            10 * time.Second,
+		// Upstream bounds the body read and clears its deadline before streaming.
+		// No absolute write deadline on an SSE response.
+	}
+	srv.SetKeepAlivesEnabled(false)
+	return srv
 }
