@@ -355,7 +355,7 @@ func TestCCHExpiredDiscovery(t *testing.T) {
 	// Never rely on a random select or on a real filesystem delay.
 	partial := make(chan CCHSnapshot, 1)
 	done := make(chan CCHSnapshot, 1)
-	got, code := d.collect(ctx, true, partial)
+	got, code := d.collect(ctx, true, partial, "")
 	if code != "" {
 		t.Fatal(code)
 	}
