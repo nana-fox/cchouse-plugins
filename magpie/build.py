@@ -79,7 +79,17 @@ def main():
         if args.test:
             run("go", "test", "-p", "2", "-race", "-count=1",
                 "./internal/cli/cch_plugin.go", "./internal/cli/cch_plugin_test.go")
-            run("go", "test", "-p", "2", "-count=1", "-mod=readonly",
+            # Compile the real packages with only this overlay's tests. The
+            # upstream gateway has thousands of unrelated test sources.
+            tests = Path(temp) / "tests.json"
+            tests.write_text(json.dumps({"Replace": {
+                str(file): "" for name in ("cli", "gateway")
+                for file in (src / "internal" / name).glob("*_test.go")
+                if not (HERE / name / file.name).exists()
+            }}))
+            env["CGO_ENABLED"] = "0"
+            run("go", "test", "-p", "2", "-count=1", "-mod=readonly", "-trimpath",
+                "-overlay", tests,
                 "-tags=nogui,grpcnotrace", "-run=^TestCCH", "./internal/cli", "./internal/gateway")
         binary = Path(temp) / "magpie"
         env.update(CGO_ENABLED="0", GOOS="linux", GOARCH="arm64", GOARM64="v8.0")
