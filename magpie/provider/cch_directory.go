@@ -132,18 +132,21 @@ func (d *CCHDirectory) Snapshot(force bool) (CCHSnapshot, string) {
 	}()
 	select {
 	case r := <-done:
-		return r.s, r.code
-	case <-ctx.Done():
-		d.mu.Lock()
-		d.invalidateLocked()
-		d.failed = true
-		d.mu.Unlock()
-		select {
-		case s := <-partial:
-			return s, ""
-		default:
-			return CCHSnapshot{}, "unavailable"
+		// Completion and cancellation can both be ready before select.
+		if ctx.Err() == nil {
+			return r.s, r.code
 		}
+	case <-ctx.Done():
+	}
+	d.mu.Lock()
+	d.invalidateLocked()
+	d.failed = true
+	d.mu.Unlock()
+	select {
+	case s := <-partial:
+		return s, ""
+	default:
+		return CCHSnapshot{}, "unavailable"
 	}
 }
 

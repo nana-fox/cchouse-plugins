@@ -341,3 +341,28 @@ func TestCCHConflictingIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestCCHExpiredDiscovery(t *testing.T) {
+	d := isolateCCH(t)
+	putCCH(t, claudeCredentialsPath(), `{"claudeAiOauth":{"accessToken":"fake"}}`)
+	d.ask = func(context.Context) cchStatus {
+		t.Fatal("expired discovery must not probe")
+		return cchStatus{}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// Reproduce the completed-worker branch with both channels ready.
+	// Never rely on a random select or on a real filesystem delay.
+	partial := make(chan CCHSnapshot, 1)
+	done := make(chan CCHSnapshot, 1)
+	got, code := d.collect(ctx, true, partial)
+	if code != "" {
+		t.Fatal(code)
+	}
+	done <- got
+	<-ctx.Done()
+	s := <-done
+	if s.Complete || s.Models != "unknown" || s.Total != 0 {
+		t.Fatalf("expired discovery: complete=%v models=%s total=%d", s.Complete, s.Models, s.Total)
+	}
+}

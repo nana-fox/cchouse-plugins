@@ -257,5 +257,6 @@ func (d *CCHDirectory) discover(ctx context.Context, own ownFile, force bool) ([
 			out = append(out, p)
 		}
 	}
-	return out, complete
+	// A deadline can skip the last probe. Never publish that as a known absence.
+	return out, complete && ctx.Err() == nil
 }
