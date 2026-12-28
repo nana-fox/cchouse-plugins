@@ -44,16 +44,20 @@ type service struct {
 	stop   func()
 }
 
-func launch(kind int) *service {
-	home, err := os.MkdirTemp("", "service-")
-	must(err)
-	must(os.Chown(home, 1200, 1200))
-	for _, sub := range []string{".config", ".config/magpie", ".claude"} {
-		p := filepath.Join(home, sub)
-		must(os.Mkdir(p, 0700))
-		must(os.Chown(p, 1200, 1200))
+func launch(kind int) *service { return start(kind, "") }
+func start(kind int, home string) *service {
+	if home == "" {
+		var err error
+		home, err = os.MkdirTemp("", "service-")
+		must(err)
+		must(os.Chown(home, 1200, 1200))
+		for _, sub := range []string{".config", ".config/magpie", ".claude"} {
+			p := filepath.Join(home, sub)
+			must(os.Mkdir(p, 0700))
+			must(os.Chown(p, 1200, 1200))
+		}
 	}
-	socket := home + "/api"
+	socket := home + fmt.Sprintf("/api-%d", time.Now().UnixNano())
 	s := &service{home: home}
 	cmd := exec.Command(os.Args[1], "cch-plugin", "--cch-manage-v1")
 	cmd.Dir = home
@@ -121,7 +125,9 @@ func (s *service) models() {
 type reply struct {
 	Seq  int
 	OK   bool
+	Code string
 	Body struct {
+		Revision  string
 		Complete  bool
 		Total     int
 		Providers []struct{ ID, Name string }
@@ -179,6 +185,7 @@ func main() {
 		return
 	}
 	check(os.Geteuid() == 0 && len(os.Args) == 2, "need root launcher and binary")
+	writes()
 	untrusted := exec.Command(os.Args[0], os.Args[1], "untrusted")
 	untrusted.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1200, Gid: 1200}}
 	untrusted.Stdout, untrusted.Stderr = os.Stdout, os.Stderr
@@ -254,4 +261,117 @@ func main() {
 	check(err == io.EOF, "bad frame must close management")
 	s.models()
 	fmt.Println("management checks passed")
+}
+
+func (s *service) change(action string, fields map[string]string, want string) reply {
+	s.seq++
+	must(s.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	must(json.NewEncoder(s.conn).Encode(map[string]any{"seq": s.seq, "action": action, "body": fields}))
+	line, err := s.reader.ReadString('\n')
+	must(err)
+	private(line)
+	var r reply
+	must(json.Unmarshal([]byte(line), &r))
+	check(r.Seq == s.seq && r.OK == (want == "") && r.Code == want, "mutation reply")
+	return r
+}
+
+func contents(path string) string { b, err := os.ReadFile(path); must(err); return string(b) }
+func (s *service) list() string {
+	res, err := s.client.Get("http://plugin/v1/models")
+	must(err)
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	must(err)
+	check(res.StatusCode == 200, "bad model response")
+	private(string(b))
+	return string(b)
+}
+func writes() {
+	const providers = `{"providers":[{"id":"first","name":"First","chat":"http://127.0.0.1:18181/v1","models":["gpt-5"]},{"id":"second","name":"Second","chat":"http://127.0.0.1:18181/v1","models":["gpt-5"]}]}`
+	const prefs = `{"picksJoin":["claude"],"pickedModels":{"claude":["first/gpt-5"]}}`
+	for _, scenario := range []string{"unused", "selected", "batch", "follow", "on", "off", "rename-id"} {
+		func() {
+			fmt.Println("client isolation", scenario)
+			s := launch(syscall.SOCK_STREAM)
+			defer func() { s.stop() }()
+			cfg := s.home + "/.config/magpie/providers.json"
+			client := s.home + "/.claude/settings.json"
+			settings := s.home + "/.config/magpie/settings.json"
+			original := `{"model":"first/gpt-5"}`
+			if scenario == "unused" {
+				original = `{"model":"second/gpt-5"}`
+			}
+			put(cfg, providers, 0600)
+			put(client, original, 0600)
+			put(settings, prefs, 0600)
+			snap := s.read("inspect", true, 2).Body
+			id := snap.Providers[0].ID
+			check(strings.Contains(s.list(), "first/gpt-5"), "fixture model missing")
+			fields := map[string]string{"id": id, "revision": snap.Revision}
+			switch scenario {
+			case "unused", "selected":
+				r := s.change("remove", fields, "")
+				check(r.Body.Total == 1 && !strings.Contains(s.list(), "first/gpt-5") && strings.Contains(s.list(), "second/gpt-5"), "removal not visible")
+				s.stop()
+				s = start(syscall.SOCK_STREAM, s.home)
+				s.read("inspect", true, 1)
+				check(!strings.Contains(s.list(), "first/gpt-5"), "removed model after restart")
+			case "follow":
+				fields = map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": "fake-SECRET-before"}
+				added := s.change("save", fields, "").Body
+				check(added.Total == 3, "add not visible")
+				var state struct{ Providers []struct{ ID string } }
+				must(json.Unmarshal([]byte(contents(cfg)), &state))
+				prefix := state.Providers[2].ID + "/"
+				check(strings.Contains(s.list(), prefix), "offline catalog missing")
+				fields["id"] = added.Providers[2].ID
+				fields["revision"] = added.Revision
+				fields["name"] = "Replacement"
+				delete(fields, "secret")
+				renamed := s.change("save", fields, "").Body
+				check(renamed.Providers[2].ID == fields["id"] && strings.Contains(contents(cfg), "fake-SECRET-before"), "rename changed identity")
+				fields["revision"] = renamed.Revision
+				fields["secret"] = "fake-SECRET-after"
+				rotated := s.change("save", fields, "").Body
+				check(rotated.Providers[2].ID == fields["id"], "rotation changed identity")
+				s.stop()
+				s = start(syscall.SOCK_STREAM, s.home)
+				s.read("inspect", true, 3)
+				check(strings.Contains(s.list(), prefix) && strings.Contains(contents(cfg), "fake-SECRET-after"), "lost rotation on restart")
+				must(filepath.Walk(s.home, func(path string, info os.FileInfo, err error) error {
+					must(err)
+					if info.Mode().IsRegular() {
+						check(!strings.Contains(contents(path), "fake-SECRET-before"), "obsolete key on disk")
+					}
+					return nil
+				}))
+			default:
+				action := scenario
+				body := map[string]any{"id": id, "revision": snap.Revision}
+				if scenario == "batch" {
+					action = "remove"
+					delete(body, "id")
+					body["ids"] = []string{id}
+				}
+				if scenario == "rename-id" {
+					action = "save"
+					body["from"] = id
+					body["id"] = snap.Providers[1].ID
+					body["preset"] = "anthropic"
+					body["name"] = "changed"
+				}
+				s.seq++
+				must(s.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+				must(json.NewEncoder(s.conn).Encode(map[string]any{"seq": s.seq, "action": action, "body": body}))
+				_, err := s.reader.ReadByte()
+				check(err == io.EOF, "bad frame accepted")
+				s.models()
+				check(contents(cfg) == providers, "forbidden change")
+			}
+			time.Sleep(600 * time.Millisecond)
+			check(contents(client) == original && contents(settings) == prefs, "indirect client write")
+			fmt.Println("unchanged", scenario)
+		}()
+	}
 }
