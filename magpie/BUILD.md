@@ -9,7 +9,7 @@ python3 magpie/build.py --test magpie-linux-arm64.tar.gz
 The race tests need a host C compiler. Omit `--test` for packaging alone.
 The script fetches [Magpie at 3273233a](https://github.com/yetone/magpie/tree/3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143)
 (or use `--mirror PATH` with a local Git repository containing that commit).
-It applies `entry.patch` and adds the files in `cli/` and `gateway/` to the corresponding upstream packages under `internal/`.
+It applies `entry.patch` and `directory.patch` and adds the files in `cli/`, `gateway/` and `provider/` to the corresponding upstream packages under `internal/`.
 The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
@@ -35,6 +35,34 @@ agents, saved logins and plugin accounts. A separate service home and
 restricted executable search path affect what it finds. See upstream
 `internal/settings/accounts.go` and `internal/provider/account.go` (Accounts).
 A successful health check gives no assurance of model access.
+
+## Provider discovery
+
+The manifest also passes `--cch-manage-v1`. The launcher can supply fd 3,
+a connected Unix stream with a root peer. Missing or mismatched descriptors
+leave inference running. The stream accepts only `inspect` and `recheck`,
+with increasing sequence numbers starting at 1 and an empty JSON body.
+Requests and replies include a final LF and are limited to 16 and 64 KiB.
+Malformed input closes the stream. The HTTP routes do not expose this API.
+
+A recheck reads local files and can ask the Claude CLI for status. Inspect
+can refresh status in the background. Neither operation fetches a model list.
+Counts reflect exposed models, including local catalogs. A null count is
+unknown. Discovery failures, including unverified third-party sources, make
+the result incomplete. Only fixed display names and instance-scoped identifiers
+are returned. The extension skips automatic login recording and configuration
+learning. A later inference request may have to retry the same adjustment.
+Recovery prefers a valid main configuration over its backup and repairs a
+missing or damaged copy in the private service directory. Reads may tighten
+the directory permissions to 0700. Unsafe backup paths are left alone and
+make the result incomplete. An unsafe main file yields a storage error.
+
+To exercise the inherited stream, cross-compile the probe with
+`CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -p 2 -o managecheck magpie/managecheck/main_linux.go`.
+Run `./managecheck /candidate` as root **only in a fresh offline Linux arm64
+guest** with loopback, procfs, a writable temporary directory, a POSIX shell
+and basic utilities. The candidate runs as uid 1200. The probe uses synthetic
+files, a local HTTP fixture and a stub executable. Discard the guest afterward.
 
 ## Offline comparison
 

@@ -7,7 +7,8 @@
   "arch": "linux-arm64",
   "entry": "bin/magpie",
   "args": [
-    "cch-plugin"
+    "cch-plugin",
+    "--cch-manage-v1"
   ],
   "health": {
     "path": "/healthz",

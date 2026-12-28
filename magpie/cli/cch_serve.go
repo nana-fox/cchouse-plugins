@@ -5,12 +5,24 @@ import (
 	"os"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 func runCCHPlugin(args []string) error {
+	manage := len(args) == 1 && args[0] == "--cch-manage-v1"
+	if manage {
+		args = nil
+	}
 	path, err := cchSocket(args)
 	if err != nil {
 		return err
+	}
+	channel, err := cchChannel(manage)
+	if err != nil {
+		return err
+	}
+	if channel != nil {
+		defer channel.Close()
 	}
 	// The launcher supplies a fresh private directory for every instance.
 	// Never unlink a pre-existing file, even if it looks like a stale socket.
@@ -24,6 +36,10 @@ func runCCHPlugin(args []string) error {
 	}
 	if err := cchSealListeners(); err != nil {
 		return err
+	}
+	directory := provider.StartCCHDirectory()
+	if channel != nil {
+		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) })
 	}
 	return cchServer(gateway.New().Handler()).Serve(l)
 }

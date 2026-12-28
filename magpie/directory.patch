@@ -1,0 +1,119 @@
+diff --git a/internal/provider/account.go b/internal/provider/account.go
+index 2b5a942..b5986e6 100644
+--- a/internal/provider/account.go
++++ b/internal/provider/account.go
+@@ -883,4 +883,7 @@ func keychainText(out []byte) ([]byte, bool) {
+ 
+ func claudeCredential() (claudeCredentials, claudeCredentialLocation, bool) {
++	if cchActive != nil {
++		return readClaudeCredential()
++	}
+ 	if settings.AccountDiscoveryOff() {
+ 		return claudeCredentials{}, claudeCredentialLocation{}, false
+@@ -999,4 +1002,7 @@ func ClaudeExecutableForTest(find func() string) (restore func()) {
+ // account stops showing up as a provider.
+ func claudeIdentity() (user, plan string, signedOut bool) {
++	if cchActive != nil {
++		return cchActive.identity()
++	}
+ 	// switched off or removed, Claude Code isn't asked: what it said last
+ 	// is served (leftAlone)
+diff --git a/internal/provider/claude_dirs.go b/internal/provider/claude_dirs.go
+index 2a42abd..a51833a 100644
+--- a/internal/provider/claude_dirs.go
++++ b/internal/provider/claude_dirs.go
+@@ -785,4 +785,7 @@ func claudeStandInAccount() (Provider, bool) {
+ 	loginsMu.Unlock()
+ 	user := claudeListed(ls)
++	if cchActive != nil {
++		user = cchStandIn(ls)
++	}
+ 	if user == "" {
+ 		return Provider{}, false
+diff --git a/internal/provider/logins.go b/internal/provider/logins.go
+index 94df98b..08258ed 100644
+--- a/internal/provider/logins.go
++++ b/internal/provider/logins.go
+@@ -1126,4 +1126,7 @@ func accountRemoved(agent string) bool {
+ 
+ func rememberLogins(force bool) {
++	if cchActive != nil {
++		return
++	}
+ 	if settings.AccountDiscoveryOff() {
+ 		return
+diff --git a/internal/provider/plugin_accounts.go b/internal/provider/plugin_accounts.go
+index c7da1e6..a7b287b 100644
+--- a/internal/provider/plugin_accounts.go
++++ b/internal/provider/plugin_accounts.go
+@@ -277,5 +277,5 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
+ 	// lock file, across magpies, and /api/providers lists every plugin
+ 	// (a fifth of its CPU). A change is made from a read under it.
+-	if _, changed := settle(sharedLogins()); changed {
++	if _, changed := settle(sharedLogins()); changed && cchActive == nil {
+ 		pluginLoginLocks.Add(1)
+ 		loginsMu.Lock()
+diff --git a/internal/provider/provider.go b/internal/provider/provider.go
+index 7e2c5ff..de232d6 100644
+--- a/internal/provider/provider.go
++++ b/internal/provider/provider.go
+@@ -1104,4 +1104,7 @@ func Routings() ([]string, error) {
+ // file cut short.
+ func store(f file) error {
++	if cchActive != nil {
++		return errors.New("read-only extension")
++	}
+ 	p := Path()
+ 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+@@ -1289,5 +1292,8 @@ func allProviders() []Provider {
+ 	AllBuilt.Add(1)
+ 	AllBuiltAt.Store(time.Now().UnixNano())
+-	own := ownStored()
++	return assembleProviders(ownStored(), Accounts())
++}
++
++func assembleProviders(own ownFile, accounts []Provider) []Provider {
+ 	// the kept list is every build's: a list of this build's own, which
+ 	// the accounts are added to and ordered
+@@ -1298,5 +1304,5 @@ func allProviders() []Provider {
+ 		wakeKeysDue(out, offClock())
+ 	}
+-	for _, a := range Accounts() {
++	for _, a := range accounts {
+ 		if _, taken := find(out, a.ID); taken || picks[a.ID].Hidden {
+ 			continue
+diff --git a/internal/provider/side_logins.go b/internal/provider/side_logins.go
+index 44619cc..bef9a34 100644
+--- a/internal/provider/side_logins.go
++++ b/internal/provider/side_logins.go
+@@ -39,5 +39,7 @@ func sideLogins(agent, ownUser string, usable func(savedLogin) bool) []sideLogin
+ 	// replaced whole (writePrivate), so the read is one write's file.
+ 	ls := sharedLogins() // only looked at: a change reads its own copy
+-	if _, change := keepSideLogins(ls, agent, ownUser, true); change {
++	if cchActive != nil {
++		ls, _ = keepSideLogins(slices.Clone(ls), agent, ownUser, false)
++	} else if _, change := keepSideLogins(ls, agent, ownUser, true); change {
+ 		loginsMu.Lock()
+ 		ls, _ = keepSideLogins(readLogins(), agent, ownUser, false)
+@@ -90,5 +92,5 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 					}
+ 				}
+-				if changed || renamed {
++				if (changed || renamed) && cchActive == nil {
+ 					_ = writeLogins(ls)
+ 				}
+@@ -102,10 +104,12 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 			}
+ 			ls = append(ls, savedLogin{Agent: agent, User: ownUser, Seen: time.Now().UTC().Truncate(time.Second)})
+-			_ = writeLogins(ls)
++			if cchActive == nil {
++				_ = writeLogins(ls)
++			}
+ 		}
+ 	}
+ 	// a saved account renamed as it was read (nameAlike) is written under
+ 	// its new name, its settings moved to it, the first time it is listed
+-	if agent == "copilot" && renameDue() && slices.ContainsFunc(ls, func(l savedLogin) bool { return l.was != "" }) {
++	if cchActive == nil && agent == "copilot" && renameDue() && slices.ContainsFunc(ls, func(l savedLogin) bool { return l.was != "" }) {
+ 		if look {
+ 			return ls, true
