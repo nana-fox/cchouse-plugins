@@ -19,6 +19,10 @@ func TestCCHRoutes(t *testing.T) {
 		"/v1/models", "/v1/messages", "/v1/messages?beta=true",
 		"/v1/messages/count_tokens", "/v1/messages/count_tokens?beta=true",
 		"/v1/chat/completions", "/v1/responses", "/healthz",
+		"/v1/responses/compact", "/responses/compact", "/v1/responses/compact/",
+		"/v1/responses/compact?", "/v1/responses/compact?beta=true", "/v1/responses/compact?key=x",
+		"/v1/responses/%63ompact", "/v1/responses%2Fcompact", "/v1/responses//compact",
+		"/v1/responses/./compact", "/v1/responses/compact/extra", "/v1/responses/Compact",
 		"/", "/healthz?", "/healthz?beta=true", "/v1/healthz",
 		"/v1/models/", "/v1/models/test", "/v1/models?key=x",
 		"/v1/messages?beta=true&beta=true", "/v1/messages?%62eta=true",
@@ -46,7 +50,7 @@ func TestCCHRoutes(t *testing.T) {
 					want = 200
 				case "GET /v1/models", "POST /v1/messages", "POST /v1/messages?beta=true",
 					"POST /v1/messages/count_tokens", "POST /v1/messages/count_tokens?beta=true",
-					"POST /v1/chat/completions", "POST /v1/responses":
+					"POST /v1/chat/completions", "POST /v1/responses", "POST /v1/responses/compact":
 					want = 204
 				}
 				if rec.Code != want || called != (want == 204) || rec.Header().Get("Location") != "" {

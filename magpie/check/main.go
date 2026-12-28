@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -35,7 +37,7 @@ func launch(binary, upstream string) (*http.Client, string, func()) {
 	if upstream != "" {
 		dir := filepath.Join(home, ".config", "magpie")
 		must(os.MkdirAll(dir, 0700))
-		data := fmt.Sprintf(`{"providers":[{"id":"fixture","name":"fixture","chat":"%s/v1","models":["demo"]}]}`, upstream)
+		data := fmt.Sprintf(`{"providers":[{"id":"fixture","name":"fixture","chat":"%s/v1","models":["demo"]},{"id":"shorten","name":"shorten","responses":"%s/v1","models":["demo"]}]}`, upstream, upstream)
 		must(os.WriteFile(filepath.Join(dir, "providers.json"), []byte(data), 0600))
 	}
 	path, err := filepath.Abs(binary)
@@ -105,7 +107,7 @@ func routes(binary string, candidate bool) {
 	defer stop()
 	for _, path := range []string{"/healthz", "/v1/models", "/_magpie/claude-mcp/example", "/v1/models/demo", "/v1/models?limit=1", "/v1/models?key=x",
 		"/v1/magpie/keys", "/v1/magpie/admin/", "/v1/magpie/accounts", "/v1/%6dodels", "/v1//models",
-		"/v1/./models", "/v1/%2e%2e/v1/models", "/v1/models/", "/v1/messages", "/v1/responses"} {
+		"/v1/./models", "/v1/%2e%2e/v1/models", "/v1/models/", "/v1/messages", "/v1/responses", "/v1/responses/compact"} {
 		code := sample(c, "GET", path, "")
 		if candidate && ((path == "/healthz" || path == "/v1/models") && code != 200 ||
 			path != "/healthz" && path != "/v1/models" && code != 404) {
@@ -122,9 +124,17 @@ func routes(binary string, candidate bool) {
 		"audio/transcriptions", "audio/translations", "audio/speech", "videos", "decisions", "systemone",
 		"models", "messages?key=x", "messages/", "%6dessages", "magpie/keys", "magpie/admin/", "magpie/restart"} {
 		code := sample(c, "POST", "/v1/"+name, "{}")
+		if candidate && name == "responses/compact" && code != 400 {
+			panic("compact validation")
+		}
 		if candidate && (name == "models" || name == "messages?key=x" || name == "messages/" ||
 			name == "%6dessages" || strings.HasPrefix(name, "magpie/")) && code != 404 {
 			panic(name)
+		}
+	}
+	for _, path := range []string{"/responses/compact", "/v1/responses/compact/", "/v1/responses/compact?beta=true", "/v1/responses/%63ompact", "/v1/responses//compact"} {
+		if sample(c, "POST", path, "{}") != 404 && candidate {
+			panic(path)
 		}
 	}
 	if sample(c, "POST", "/_magpie/claude-mcp/example", "{}") != 404 && candidate {
@@ -144,6 +154,43 @@ func routes(binary string, candidate bool) {
 	}
 	if !healthy(sample(c, "GET", "/healthz", "")) {
 		panic("unhealthy")
+	}
+}
+
+func compact(binary string, candidate bool) {
+	const path = "/v1/responses/compact"
+	var calls atomic.Int32
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct {
+			Model  string
+			Input  json.RawMessage
+			Stream bool
+		}
+		if r.Method != "POST" || r.RequestURI != path || json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != "demo" || !strings.Contains(string(req.Input), `"hello"`) || req.Stream {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"resp_demo","object":"response.compaction","output":[{"type":"compaction","id":"cmp_demo","encrypted_content":"opaque-demo"}],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+	}))
+	defer mock.Close()
+	c, _, stop := launch(binary, mock.URL)
+	defer stop()
+	resp, err := c.Post("http://localhost"+path, "application/json", strings.NewReader(`{"model":"shorten/demo","input":"hello"}`))
+	must(err)
+	defer resp.Body.Close()
+	var out struct {
+		Object string
+		Output []struct {
+			Type    string
+			Content string `json:"encrypted_content"`
+		}
+	}
+	ok := json.NewDecoder(resp.Body).Decode(&out) == nil && out.Object == "response.compaction" && len(out.Output) == 1 && out.Output[0].Type == "compaction" && out.Output[0].Content == "opaque-demo"
+	fmt.Println("compact", resp.StatusCode, "upstream calls", calls.Load(), "item preserved", ok)
+	if candidate && (resp.StatusCode != 200 || calls.Load() != 1 || !ok) {
+		panic("compact relay")
 	}
 }
 
@@ -202,6 +249,7 @@ func main() {
 	for i, binary := range os.Args[1:] {
 		fmt.Println("checking", i)
 		routes(binary, i == 1)
+		compact(binary, i == 1)
 		stream(binary, i == 1)
 	}
 	fmt.Println("comparison complete")
