@@ -1,0 +1,27 @@
+--- a/internal/cli/main.go
++++ b/internal/cli/main.go
+@@ -247,4 +247,12 @@
+ func Main(v string) {
+ 	version = v
++	if len(os.Args) > 1 && os.Args[1] == "cch-plugin" {
++		gateway.Version = v
++		if err := runCCHPlugin(os.Args[2:]); err != nil {
++			fmt.Fprintln(os.Stderr, "magpie: cch-plugin failed")
++			os.Exit(1)
++		}
++		return
++	}
+ 	// before anything looks a name up: on Android, Go's resolver finds no
+ 	// resolv.conf and asks this machine's port 53, where nothing answers
+--- a/internal/gateway/claude_subscription.go
++++ b/internal/gateway/claude_subscription.go
+@@ -1086,4 +1086,9 @@
+ // startRun is start's Claude Code, from the saved session from when set.
+ func (b *subscriptionBridge) startRun(ctx context.Context, req *Request, model, configDir, owner string, from *savedSession) (*subscriptionRun, <-chan Event, error) {
++	// This launcher has no TCP callback server. Never offer tools that
++	// would send arguments to an unrelated process on the default port.
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" && len(req.Tools) != 0 {
++		return nil, nil, errors.New("Claude subscription tool callbacks unavailable in cch-plugin")
++	}
+ 	binary, err := claudeBinary()
+ 	if err != nil {
