@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,13 +24,13 @@ func TestCCHRotateCreditRest(t *testing.T) {
 	if os.MkdirAll(filepath.Dir(provider.Path()), 0700) != nil || os.WriteFile(provider.Path(), []byte(pair), 0600) != nil {
 		t.Fatal("fixture")
 	}
-	d := provider.NewCCHDirectory()
+	d := provider.StartCCHDirectory()
 	s := New()
 	initial, code := d.Snapshot(false)
 	if code != "" || initial.Total != 2 {
 		t.Fatal("snapshot")
 	}
-	c := candidate{p: provider.Provider{ID: "one", Name: "first", Key: "fixture-old", Anthropic: "https://api.anthropic.com"}, model: "demo", rest: "one"}
+	c := candidate{p: provider.Provider{ID: "one", Name: "first", Preset: "anthropic", Key: "fixture-old", Anthropic: "https://api.anthropic.com"}, model: "demo", rest: "one"}
 	pairOrder := []candidate{c, {p: provider.Provider{ID: "two"}, rest: "two", model: "demo"}}
 	assertFirst := func(want string) {
 		t.Helper()
@@ -37,7 +39,17 @@ func TestCCHRotateCreditRest(t *testing.T) {
 		}
 	}
 	assertFirst("one")
-	r := s.restAfter(c, http.StatusPaymentRequired, http.Header{}, []byte(`{"error":{"message":"Your organization has no prepaid credits remaining.","type":"insufficient_quota","code":"credit_balance_exhausted"}}`))
+	req, _ := http.NewRequest("POST", c.p.Anthropic+"/v1/messages", nil)
+	res, err := c.p.Do(&http.Client{Transport: cchCreditRefusal{}}, req)
+	if err != nil {
+		t.Fatal("synthetic refusal")
+	}
+	answer, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || strings.Contains(string(answer), "private-target") {
+		t.Fatal("diagnostic escaped")
+	}
+	r := s.restAfter(c, res.StatusCode, res.Header, answer)
 	if !keptRest(r) {
 		t.Fatal("credit refusal did not persist")
 	}
@@ -73,4 +85,10 @@ func TestCCHRotateCreditRest(t *testing.T) {
 	if _, ok := RestOf("one"); ok {
 		t.Fatal("cooldown returned on reload")
 	}
+}
+
+type cchCreditRefusal struct{}
+
+func (cchCreditRefusal) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{Request: req, StatusCode: http.StatusPaymentRequired, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"private-target","type":"insufficient_quota","code":"credit_balance_exhausted"}}`))}, nil
 }

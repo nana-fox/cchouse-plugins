@@ -131,9 +131,11 @@ func cchManage(conn net.Conn, collect func(bool) (any, string), write func(strin
 		}
 		line, err := r.ReadSlice('\n')
 		if err != nil {
+			clear(line)
 			return
 		}
 		seq, op, valid := cchRequest(line, prev)
+		clear(line)
 		if !valid {
 			return
 		}
@@ -163,7 +165,6 @@ func cchManage(conn net.Conn, collect func(bool) (any, string), write func(strin
 			repair = false
 			inspected = code == "" || (inspected && (code == "exists" || code == "invalid"))
 		}
-		clear(line)
 		msg := cchReply{Seq: seq, OK: code == "", Body: body}
 		if code != "" {
 			msg.Body = nil

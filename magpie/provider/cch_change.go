@@ -257,9 +257,12 @@ var cchOpaqueID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // recovery stages belong to this transaction. Ignore similarly named files.
 var cchArtifact = regexp.MustCompile(`^(providers\.json\.bad-[0-9]{8}-[0-9]{6}(-[0-9]+)?|\.providers\.json(\.bak)?\.[0-9]+(\.tmp)?|\.cch-recover-[0-9]+)$`)
 
-func cchPurge(ctx context.Context) error {
+func cchArtifacts(ctx context.Context, purge bool) error {
 	dir := filepath.Dir(Path())
 	list, err := os.ReadDir(dir)
+	if !purge && os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -268,10 +271,11 @@ func cchPurge(ctx context.Context) error {
 			continue
 		}
 		path := filepath.Join(dir, item.Name())
-		if _, err := cchReadFile(path, true); err != nil {
-			return err
+		st, err := os.Lstat(path)
+		if err != nil || !cchPrivate(st) || ctx.Err() != nil {
+			return errCCHStorage
 		}
-		if ctx.Err() != nil || os.Remove(path) != nil || cchSyncParent(path) != nil {
+		if purge && (os.Remove(path) != nil || cchSyncParent(path) != nil) {
 			return errCCHStorage
 		}
 	}
@@ -308,7 +312,7 @@ func (d *CCHDirectory) reset(ctx context.Context, tx cchMutation) (string, strin
 	}
 	defer Changed()
 	for _, name := range []string{path + ".bak", path} {
-		if name == path && cchPurge(ctx) != nil {
+		if name == path && cchArtifacts(ctx, true) != nil {
 			return "", "uncertain"
 		}
 		if tx.check(ctx, filepath.Base(name)) != nil || !cchSame(path, main) || !cchSame(path+".bak", bak) {
@@ -335,6 +339,9 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 	defer cchStorage.Unlock()
 	if ctx.Err() != nil {
 		return "", "unavailable"
+	}
+	if cchDirs(false) != nil || cchArtifacts(ctx, false) != nil {
+		return "", "storage"
 	}
 	if action == "reset" {
 		return d.reset(ctx, tx)
@@ -385,7 +392,7 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 		return "", code
 	}
 	defer Changed()
-	if _, err := cchPublish(path, data, func() error {
+	renamed, err := cchPublish(path, data, func() error {
 		if err := tx.check(ctx, "main"); err != nil {
 			return err
 		}
@@ -393,7 +400,8 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 			return errCCHStorage
 		}
 		return ctx.Err()
-	}); err != nil {
+	})
+	if !renamed {
 		return "", "uncertain"
 	}
 	Changed()
@@ -405,7 +413,7 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 			}
 		}
 	}
-	if tx.check(ctx, "verify") != nil || cchPurge(ctx) != nil || !cchSame(path, data) || !cchSame(path+".bak", data) {
+	if err != nil || tx.check(ctx, "verify") != nil || cchArtifacts(ctx, true) != nil || !cchSame(path, data) || !cchSame(path+".bak", data) {
 		return "", "uncertain"
 	}
 	return cchRevision(d, updated), ""

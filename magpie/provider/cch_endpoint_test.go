@@ -60,6 +60,11 @@ func TestCCHRecipient(t *testing.T) {
 	second := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere.Add(1) }))
 	defer second.Close()
 	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/private-prefix/") {
+			elsewhere.Add(1)
+			w.WriteHeader(403)
+			return
+		}
 		if r.Header.Get("x-api-key") != "fixture-key" {
 			t.Error("missing test header")
 		}
@@ -67,6 +72,12 @@ func TestCCHRecipient(t *testing.T) {
 		switch r.Header.Get("Test-Case") {
 		case "redirect":
 			http.Redirect(w, r, second.URL+"/private-target", 307)
+		case "tenant":
+			http.Redirect(w, r, "/private-target", 308)
+		case "downgrade":
+			http.Redirect(w, r, "http://"+r.Host+"/private-target", 302)
+		case "moved":
+			http.Redirect(w, r, "/private-target", 301)
 		case "wrong":
 			w.Header().Set("Retry-After", "12")
 			http.Error(w, "does not support this protocol private-target", 400)
@@ -80,7 +91,7 @@ func TestCCHRecipient(t *testing.T) {
 		t.Fatal("address in usage")
 	}
 	for _, path := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
-		for _, tc := range []string{"success", "wrong", "redirect", "other", "certificate", "connection"} {
+		for _, tc := range []string{"success", "wrong", "redirect", "tenant", "moved", "downgrade", "other", "certificate", "connection"} {
 			at := p.Anthropic + path
 			c := first.Client()
 			if tc == "other" {
@@ -114,7 +125,7 @@ func TestCCHRecipient(t *testing.T) {
 				t.Fatal("response leak")
 			}
 			switch tc {
-			case "redirect":
+			case "redirect", "tenant", "downgrade", "moved":
 				if res.StatusCode != 502 {
 					t.Fatal("redirect not refused")
 				}
@@ -129,7 +140,23 @@ func TestCCHRecipient(t *testing.T) {
 			}
 		}
 	}
-	if elsewhere.Load() != 0 || received.Load() != 6 {
+	for _, what := range []string{"host", "path", "opaque", "raw"} {
+		req, _ := http.NewRequest("POST", p.Anthropic+"/v1/messages", nil)
+		switch what {
+		case "host":
+			req.Host = "other.invalid"
+		case "path":
+			req.URL.Path = "/private-prefix/../escape"
+		case "opaque":
+			req.URL.Opaque = "//other.invalid"
+		case "raw":
+			req.URL.RawPath = "/private-prefix/%76%31/messages"
+		}
+		if _, err := p.Do(first.Client(), req); err == nil {
+			t.Fatal("ambiguous route")
+		}
+	}
+	if elsewhere.Load() != 0 || received.Load() != 12 {
 		t.Fatal("unexpected destination")
 	}
 }
@@ -137,3 +164,20 @@ func TestCCHRecipient(t *testing.T) {
 type cchNoRoute struct{}
 
 func (cchNoRoute) RoundTrip(*http.Request) (*http.Response, error) { return nil, io.ErrClosedPipe }
+
+func TestCCHFailureClass(t *testing.T) {
+	for _, tc := range []struct {
+		status     int
+		body, want string
+	}{
+		{401, "x-api-key and authorization cannot both be set", "authentication_error"},
+		{402, "", "insufficient_quota"}, {400, "credit balance is too low", "insufficient_quota"},
+		{403, "", "permission_error"}, {429, "", "rate_limit_error"}, {529, "", "overloaded_error"}, {500, "", "api_error"},
+		{400, "prompt is too long", "invalid_request_error"},
+	} {
+		msg, kind := cchFailure(tc.status, []byte(tc.body+" private-target"))
+		if kind != tc.want || strings.Contains(msg, "private-target") {
+			t.Fatal("error class")
+		}
+	}
+}

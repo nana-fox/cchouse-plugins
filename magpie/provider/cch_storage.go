@@ -22,12 +22,16 @@ func cchOwned(fi os.FileInfo) bool {
 	return ok && int(stat.Uid) == os.Geteuid()
 }
 
+func cchPrivate(st os.FileInfo) bool {
+	return st.Mode().IsRegular() && cchOwned(st) && st.Mode().Perm() == 0600 && st.Sys().(*syscall.Stat_t).Nlink == 1 && st.Size() <= 8<<20
+}
+
 func cchReadFile(path string, private bool) ([]byte, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || (private && (!cchOwned(st) || st.Mode().Perm() != 0600 || st.Sys().(*syscall.Stat_t).Nlink != 1)) {
+	if !st.Mode().IsRegular() || (private && !cchPrivate(st)) {
 		return nil, errCCHStorage
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

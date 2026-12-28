@@ -72,7 +72,8 @@ path prefix. Use brackets for IPv6. Each path segment must consist of
 unreserved ASCII characters. Omit credentials, query, fragment, trailing
 slash, dot segments and API suffixes such as `/v1/messages`. The adapter
 rejects unnormalized values. No request headers, proxy settings or TLS
-overrides are accepted. The API only uses the bundled catalog when adding
+overrides are accepted. Managed requests never follow redirects, even
+within a single host. The API only uses the bundled catalog when adding
 a row. Listing models does not verify the service or secret.
 
 `remove` takes a revision and one configured row ID. Rows outside the

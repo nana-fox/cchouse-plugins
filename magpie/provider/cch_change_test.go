@@ -316,3 +316,50 @@ func TestCCHFollowFixture(t *testing.T) {
 		t.Fatal("positive control did not change the follow list")
 	}
 }
+
+func TestCCHUnsafeArtifacts(t *testing.T) {
+	for _, action := range []string{"save", "remove", "reset"} {
+		for _, kind := range []string{"perms", "symlink", "hardlink"} {
+			t.Run(action+"/"+kind, func(t *testing.T) {
+				d := isolateCCH(t)
+				s := changeCCH(t, d, "save", addition(readCCH(t, d, false, true, 0)), "")
+				fields := map[string]string{"revision": s.Revision, "id": s.Providers[0].ID}
+				if action == "save" {
+					fields["name"] = "changed"
+					fields["preset"] = "anthropic"
+				}
+				if action == "reset" {
+					putCCH(t, Path(), "bad")
+					putCCH(t, Path()+".bak", "bad")
+					fields = nil
+				}
+				original := diskCCH(t, Path())
+				path := Path() + ".bad-20261012-095544"
+				target := filepath.Join(filepath.Dir(Path()), "keep")
+				putCCH(t, target, "fixture")
+				var err error
+				switch kind {
+				case "perms":
+					putCCH(t, path, "fixture")
+					err = os.Chmod(path, 0644)
+				case "symlink":
+					err = os.Symlink(target, path)
+				case "hardlink":
+					err = os.Link(target, path)
+				}
+				if err != nil {
+					t.Fatal("fixture")
+				}
+				changeCCH(t, d, action, fields, "storage")
+				for _, name := range []string{Path(), Path() + ".bak"} {
+					if !bytes.Equal(original, diskCCH(t, name)) {
+						t.Fatal("partial mutation")
+					}
+				}
+				if _, err := os.Lstat(path); err != nil || string(diskCCH(t, target)) != "fixture" {
+					t.Fatal("removed unsafe artifact")
+				}
+			})
+		}
+	}
+}

@@ -88,11 +88,9 @@ func cchGatewayProviders(all []Provider) []Provider {
 			}
 			name, _, _ := cchLabel(p)
 			names[name]++
-			if p.Preset == "anthropic" {
-				all[i].Name = name
-				if names[name] > 1 {
-					all[i].Name += " " + strconv.Itoa(names[name])
-				}
+			all[i].Name = name
+			if names[name] > 1 {
+				all[i].Name += " " + strconv.Itoa(names[name])
 			}
 		}
 	}
