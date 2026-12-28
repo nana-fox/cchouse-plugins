@@ -292,8 +292,12 @@ func TestCCHNoLateLearning(t *testing.T) {
 		t.Fatal("old write allowed")
 	}
 	putCCH(t, Path(), "")
-	empty := readCCH(t, NewCCHDirectory(), false, true, 0)
+	// Even identical empty files cannot transfer a revision between instances.
+	other := readCCH(t, NewCCHDirectory(), false, true, 0)
+	changeCCH(t, d, "save", addition(other), "stale")
+	empty := readCCH(t, d, false, true, 0)
 	changeCCH(t, d, "save", addition(empty), "")
+	readCCH(t, d, false, true, 1)
 }
 
 func TestCCHLegacyID(t *testing.T) {

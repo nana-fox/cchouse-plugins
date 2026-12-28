@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -460,11 +462,16 @@ func recipients() {
 	ca := "/tmp/fixture-ca.pem"
 	must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}), 0644))
 	defer os.Remove(ca)
+	// The gateway can retry transient failures for a minute. Give each
+	// case its own service, home and origin, and overlap only their waits.
+	var cases sync.WaitGroup
 	for _, scenario := range []string{"redirect", "stream-redirect", "count-redirect", "wrong", "certificate", "connection"} {
-		func() {
+		cases.Add(1)
+		go func(scenario string) {
+			defer cases.Done()
 			fmt.Println("recipient", scenario)
 			var attempts, success atomic.Int32
-			up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/private-route-new/v1/messages") && r.Header.Get("x-api-key") == "fake-SECRET-new" {
 					success.Add(1)
 					w.Header().Set("Content-Type", "application/json")
@@ -485,6 +492,8 @@ func recipients() {
 				w.WriteHeader(307)
 				io.WriteString(w, "see "+jump)
 			}))
+			up.Config.ErrorLog = log.New(io.Discard, "", 0)
+			up.StartTLS()
 			defer up.Close()
 			host := "cch-first.example.com"
 			if scenario == "certificate" {
@@ -496,7 +505,7 @@ func recipients() {
 			base := strings.Replace(up.URL, "127.0.0.1", host, 1)
 			s := launch(syscall.SOCK_STREAM)
 			defer s.stop()
-			s.client.Timeout = 12 * time.Second
+			s.client.Timeout = 95 * time.Second
 			snap := s.read("inspect", true, 0).Body
 			fields := map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": "fake-SECRET-old", "base_url": base + "/private-route"}
 			added := s.change("save", fields, "").Body
@@ -518,6 +527,7 @@ func recipients() {
 				must(err)
 				private(string(data))
 				private(fmt.Sprint(res.Header))
+				fmt.Println("recipient response", scenario, res.StatusCode, "attempts", attempts.Load(), "accepted", success.Load(), "unexpected", unexpected.Load(), "sse error", bytes.Contains(data, []byte("event: error")))
 				if ok {
 					check(res.StatusCode == 200 && strings.Contains(string(data), "accepted"), "new endpoint not used")
 				} else {
@@ -548,7 +558,9 @@ func recipients() {
 				}
 				return nil
 			}))
-		}()
+		}(scenario)
 	}
+	cases.Wait()
+	check(unexpected.Load() == 0, "unexpected destination")
 	fmt.Println("HTTPS recipient checks passed")
 }
