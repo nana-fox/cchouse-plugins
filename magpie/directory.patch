@@ -69,7 +69,7 @@ index 7e2c5ff..de232d6 100644
  	AllBuilt.Add(1)
  	AllBuiltAt.Store(time.Now().UnixNano())
 -	own := ownStored()
-+	return assembleProviders(ownStored(), Accounts())
++	return cchGatewayProviders(assembleProviders(ownStored(), Accounts()))
 +}
 +
 +func assembleProviders(own ownFile, accounts []Provider) []Provider {

@@ -176,6 +176,7 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 	id, edit := fields["id"]
 	idx := -1
 	for i, p := range f.Providers {
+		p = normalize(p)
 		if hasEndpoint(p) && d.id("configured", []byte(p.ID)) == id {
 			idx = i
 		}
@@ -200,8 +201,8 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 				return nil, "", "invalid"
 			}
 			row, _ = cchObject(rows[idx])
-			if present && p.Key != key {
-				rotated = p.ID
+			if present && strings.TrimSpace(p.Key) != key {
+				rotated = normalize(p).ID
 			}
 		} else {
 			var nonce [16]byte
@@ -215,7 +216,15 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 		}
 		if present {
 			for i, p := range f.Providers {
-				if i != idx && strings.TrimRight(p.Anthropic, "/") == cchAnthropic && p.Key == key {
+				if i == idx || !strings.EqualFold(strings.TrimRight(strings.TrimSpace(p.Anthropic), "/"), cchAnthropic) {
+					continue
+				}
+				for _, other := range p.Keys {
+					if strings.TrimSpace(other.Key) == key {
+						return nil, "", "exists"
+					}
+				}
+				if strings.TrimSpace(p.Key) == key {
 					return nil, "", "exists"
 				}
 			}
@@ -233,7 +242,10 @@ func (d *CCHDirectory) edit(f file, raw []byte, action string, fields map[string
 }
 
 var cchOpaqueID = regexp.MustCompile(`^[0-9a-f]{32}$`)
-var cchArtifact = regexp.MustCompile(`^(providers\.json\.bad-[0-9]{8}-[0-9]{6}(-[0-9]+)?|\.cch-recover-[0-9]+)$`)
+
+// Only lastgood's timestamped copies, steady's private stages and our
+// recovery stages belong to this transaction. Ignore similarly named files.
+var cchArtifact = regexp.MustCompile(`^(providers\.json\.bad-[0-9]{8}-[0-9]{6}(-[0-9]+)?|\.providers\.json(\.bak)?\.[0-9]+(\.tmp)?|\.cch-recover-[0-9]+)$`)
 
 func cchPurge(ctx context.Context) error {
 	dir := filepath.Dir(Path())
@@ -339,11 +351,11 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 		return "", code
 	}
 	updated, ok := cchConfig(data)
-	if !ok || !cchUnique(updated) || cchDirs(true) != nil {
+	if !ok || !cchUnique(updated) || (rotated != "" && tx.unrest == nil) || cchDirs(true) != nil {
 		return "", "storage"
 	}
 	code = "storage"
-	if err := cchPublish(path+".bak", data, func() error {
+	if renamed, err := cchPublish(path+".bak", data, func() error {
 		if err := tx.check(ctx, "backup"); err != nil {
 			return err
 		}
@@ -354,13 +366,16 @@ func (d *CCHDirectory) commit(ctx context.Context, action string, fields map[str
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		code = "uncertain"
 		return nil
 	}); err != nil {
+		if renamed {
+			Changed()
+			return "", "uncertain"
+		}
 		return "", code
 	}
 	defer Changed()
-	if err := cchPublish(path, data, func() error {
+	if _, err := cchPublish(path, data, func() error {
 		if err := tx.check(ctx, "main"); err != nil {
 			return err
 		}

@@ -48,19 +48,20 @@ func cchReadFile(path string, private bool) ([]byte, error) {
 }
 
 func cchReplace(path string, data []byte) error {
-	return cchPublish(path, data, nil)
+	_, err := cchPublish(path, data, nil)
+	return err
 }
 
 // The callback runs after syncing the stage, immediately before rename.
-func cchPublish(path string, data []byte, check func() error) error {
+func cchPublish(path string, data []byte, check func() error) (renamed bool, err error) {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer dir.Close()
 	tmp, err := os.CreateTemp(dir.Name(), ".cch-recover-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
@@ -69,17 +70,17 @@ func cchPublish(path string, data []byte, check func() error) error {
 	}
 	closeErr := tmp.Close()
 	if err != nil || closeErr != nil {
-		return errCCHStorage
+		return false, errCCHStorage
 	}
 	if check != nil {
 		if err = check(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err = os.Rename(tmp.Name(), path); err != nil {
-		return err
+		return false, err
 	}
-	return dir.Sync()
+	return true, dir.Sync()
 }
 
 func cchConfig(b []byte) (file, bool) {
@@ -126,13 +127,13 @@ func cchSyncParent(path string) error {
 
 func cchDirs(create bool) error {
 	path := Path()
-	home, _ := os.UserHomeDir()
-	if path != filepath.Join(home, ".config", "magpie", "providers.json") {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) || path != filepath.Join(home, ".config", "magpie", "providers.json") {
 		return errCCHStorage
 	}
-	for _, dir := range []string{filepath.Join(home, ".config"), filepath.Dir(path)} {
+	for _, dir := range []string{home, filepath.Join(home, ".config"), filepath.Dir(path)} {
 		st, err := os.Lstat(dir)
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) && dir != home {
 			if !create {
 				return nil
 			}

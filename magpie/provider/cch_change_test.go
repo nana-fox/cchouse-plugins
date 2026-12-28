@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yetone/magpie/internal/settings"
 )
 
 func addition(s CCHSnapshot) map[string]string {
@@ -48,7 +50,7 @@ func TestCCHChange(t *testing.T) {
 		changeCCH(t, d, "save", bad, "invalid")
 	}
 	added := changeCCH(t, d, "save", add, "")
-	if added.Total != 1 || added.Providers[0].Name != "Anthropic" || added.Revision == start.Revision {
+	if added.Total != 1 || added.Models != "unknown" || added.Providers[0].ModelCount != nil || added.Providers[0].Name != "Anthropic" || added.Revision == start.Revision {
 		t.Fatal("missing new row")
 	}
 	changeCCH(t, d, "save", add, "stale")
@@ -62,9 +64,16 @@ func TestCCHChange(t *testing.T) {
 	add["secret"] = "fixture-after"
 	putCCH(t, Path()+".bad-20260101-123456", "fixture-before")
 	putCCH(t, filepath.Join(filepath.Dir(Path()), ".cch-recover-12345678"), "fixture-before")
+	putCCH(t, filepath.Join(filepath.Dir(Path()), ".providers.json.1234"), "fixture-before")
+	putCCH(t, filepath.Join(filepath.Dir(Path()), ".providers.json.bak.2345.tmp"), "fixture-before")
+	unrelated := filepath.Join(filepath.Dir(Path()), ".providers.json.bak.notes")
+	putCCH(t, unrelated, "leave untouched")
 	rotated := changeCCH(t, d, "save", add, "")
 	if rotated.Providers[0].ID != add["id"] || rotated.Revision == renamed.Revision {
 		t.Fatal("rotation")
+	}
+	if string(diskCCH(t, unrelated)) != "leave untouched" {
+		t.Fatal("unrelated artifact")
 	}
 	files, _ := os.ReadDir(filepath.Dir(Path()))
 	for _, f := range files {
@@ -145,14 +154,21 @@ func TestCCHInterrupted(t *testing.T) {
 }
 
 func TestCCHLateCommit(t *testing.T) {
+	for _, stage := range []string{"backup", "main"} {
+		t.Run(stage, func(t *testing.T) { delayedChange(t, stage) })
+	}
+}
+
+func delayedChange(t *testing.T, block string) {
 	d := isolateCCH(t)
+	putCCH(t, Path(), `{"providers":[]}`)
 	s := readCCH(t, d, false, true, 0)
 	hold := make(chan struct{})
 	entered := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tx := cchMutation{before: func(stage string) error {
-		if stage == "backup" {
+		if stage == block {
 			close(entered)
 			<-hold
 		}
@@ -178,6 +194,10 @@ func TestCCHLateCommit(t *testing.T) {
 		time.Sleep(time.Millisecond * 10)
 	}
 	readCCH(t, d, false, true, 0)
+	if !bytes.Equal(diskCCH(t, Path()), diskCCH(t, Path()+".bak")) {
+		t.Fatal("late backup escaped inspection")
+	}
+	readCCH(t, NewCCHDirectory(), false, true, 0)
 	tx.before = func(string) error { return errors.New("disk") }
 	if _, code := d.commit(context.Background(), "save", addition(s), tx); code != "storage" {
 		t.Fatal("pre-commit error")
@@ -250,5 +270,47 @@ func TestCCHQueuedTimeout(t *testing.T) {
 	readCCH(t, d, false, true, 0)
 	if _, err := os.Stat(Path()); !os.IsNotExist(err) {
 		t.Fatal("late write")
+	}
+}
+
+func TestCCHNoLateLearning(t *testing.T) {
+	d := isolateCCH(t)
+	old := cchActive
+	cchActive = d
+	defer func() { cchActive = old }()
+	added := changeCCH(t, d, "save", addition(readCCH(t, d, false, true, 0)), "")
+	// Pause at the point where LearnAuthHeader has read the old generation.
+	before, err := read()
+	if err != nil || len(before.Providers) != 1 {
+		t.Fatal("fixture")
+	}
+	before.Providers[0].AuthHeader = AuthBearer
+	changeCCH(t, d, "remove", map[string]string{"revision": added.Revision, "id": added.Providers[0].ID}, "")
+	if store(before) == nil {
+		t.Fatal("old write allowed")
+	}
+	putCCH(t, Path(), "")
+	empty := readCCH(t, NewCCHDirectory(), false, true, 0)
+	changeCCH(t, d, "save", addition(empty), "")
+}
+
+func TestCCHLegacyID(t *testing.T) {
+	d := isolateCCH(t)
+	putCCH(t, Path(), `{"providers":[{"id":" Mixed ","preset":"anthropic","anthropic":"https://api.anthropic.com","key":"fixture-key","keys":[{"off":true,"key":"fixture-before"}]}]}`)
+	s := readCCH(t, d, false, true, 1)
+	changeCCH(t, d, "save", addition(s), "exists")
+	changeCCH(t, d, "remove", map[string]string{"revision": s.Revision, "id": s.Providers[0].ID}, "")
+}
+
+func TestCCHFollowFixture(t *testing.T) {
+	isolateCCH(t)
+	const prefs = `{"picksJoin":["claude"],"pickedModels":{"claude":["first/gpt-5"]}}`
+	putCCH(t, settings.Path(), prefs)
+	p := Provider{ID: "first", Models: []string{"gpt-5"}}
+	add := p
+	add.Models = []string{"gpt-5", "added"}
+	changed, err := JoinPicks(add, &p)
+	if err != nil || len(changed) != 1 || changed[0] != "claude" || !bytes.Contains(diskCCH(t, settings.Path()), []byte("first/added")) {
+		t.Fatal("positive control did not change the follow list")
 	}
 }

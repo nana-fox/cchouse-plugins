@@ -29,21 +29,32 @@ func TestCCHRotateCreditRest(t *testing.T) {
 		t.Fatal("snapshot")
 	}
 	c := candidate{p: provider.Provider{ID: "one", Name: "first", Key: "fixture-old", Anthropic: "https://api.anthropic.com"}, model: "demo", rest: "one"}
+	pairOrder := []candidate{c, {p: provider.Provider{ID: "two"}, rest: "two", model: "demo"}}
+	assertFirst := func(want string) {
+		t.Helper()
+		if firstAwake(pairOrder).rest != want {
+			t.Fatal("unexpected first available provider")
+		}
+	}
+	assertFirst("one")
 	r := s.restAfter(c, http.StatusPaymentRequired, http.Header{}, []byte(`{"error":{"message":"Your organization has no prepaid credits remaining.","type":"insufficient_quota","code":"credit_balance_exhausted"}}`))
 	if !keptRest(r) {
 		t.Fatal("credit refusal did not persist")
 	}
+	assertFirst("two")
 	fields := map[string]string{"revision": initial.Revision, "id": initial.Providers[0].ID, "preset": "anthropic", "name": "changed"}
 	next, code := d.Change("save", fields, s.UnrestAll)
 	if _, ok := RestOf("one"); !ok || code != "" {
 		t.Fatal("rename cleared cooldown")
 	}
+	assertFirst("two")
 	fields["revision"] = next.Revision
 	fields["secret"] = "fixture-new"
 	_, code = d.Change("save", fields, s.UnrestAll)
 	if _, ok := RestOf("one"); ok || code != "" {
 		t.Fatal("credential rotation did not clear cooldown")
 	}
+	assertFirst("one")
 	restingUntil.Lock()
 	restingUntil.m, restingUntil.note = map[string]time.Time{}, map[string]Rest{}
 	restingUntil.Unlock()
@@ -51,6 +62,7 @@ func TestCCHRotateCreditRest(t *testing.T) {
 	delete(restsLoaded.from, restsPath())
 	restsLoaded.Unlock()
 	loadRests()
+	assertFirst("one")
 	if _, ok := RestOf("one"); ok {
 		t.Fatal("cooldown returned on reload")
 	}

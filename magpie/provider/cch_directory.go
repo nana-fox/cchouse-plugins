@@ -77,6 +77,25 @@ func cchLabel(p Provider) (string, string, string) {
 	return name, "discovered", "subscription"
 }
 
+// The gateway copies provider names into model labels. Keep user input
+// local even on that separate surface. assembleProviders owns the slice.
+func cchGatewayProviders(all []Provider) []Provider {
+	if cchActive != nil {
+		n := 0
+		for i, p := range all {
+			if p.Account != nil || p.Preset != "anthropic" {
+				continue
+			}
+			n++
+			all[i].Name = "Anthropic"
+			if n > 1 {
+				all[i].Name += " " + strconv.Itoa(n)
+			}
+		}
+	}
+	return all
+}
+
 func (d *CCHDirectory) render(rev string, all []Provider, complete bool) CCHSnapshot {
 	s := CCHSnapshot{Revision: rev, Models: "empty", Complete: complete, Total: len(all), Providers: []CCHProvider{}}
 	names := map[string]int{}

@@ -133,7 +133,11 @@ type reply struct {
 		Revision  string
 		Complete  bool
 		Total     int
-		Providers []struct{ ID, Name string }
+		Models    string
+		Providers []struct {
+			ID, Name   string
+			ModelCount *int `json:"model_count"`
+		}
 	}
 }
 
@@ -191,6 +195,7 @@ func main() {
 	}
 	check(os.Geteuid() == 0 && len(os.Args) == 2, "need root launcher and binary")
 	writes()
+	removeWhileStreaming()
 	untrusted := exec.Command(os.Args[0], os.Args[1], "untrusted")
 	untrusted.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1200, Gid: 1200}}
 	untrusted.Stdout, untrusted.Stderr = os.Stdout, os.Stderr
@@ -316,10 +321,12 @@ func writes() {
 			id := snap.Providers[0].ID
 			check(strings.Contains(s.list(), "first/gpt-5"), "fixture model missing")
 			fields := map[string]string{"id": id, "revision": snap.Revision}
+			check(contents(client) == original && contents(settings) == prefs, "inspection changed client")
 			switch scenario {
 			case "unused", "selected":
 				r := s.change("remove", fields, "")
 				check(r.Body.Total == 1 && !strings.Contains(s.list(), "first/gpt-5") && strings.Contains(s.list(), "second/gpt-5"), "removal not visible")
+				check(contents(client) == original && contents(settings) == prefs, "write changed client")
 				s.stop()
 				s = start(syscall.SOCK_STREAM, s.home)
 				s.read("inspect", true, 1)
@@ -327,7 +334,7 @@ func writes() {
 			case "follow":
 				fields = map[string]string{"revision": snap.Revision, "name": "13700000000", "preset": "anthropic", "secret": "fake-SECRET-before"}
 				added := s.change("save", fields, "").Body
-				check(added.Total == 3, "add not visible")
+				check(added.Total == 3 && len(added.Providers) == 3 && added.Providers[2].ModelCount == nil && added.Providers[2].Name == "Anthropic", "add not visible")
 				var state struct{ Providers []struct{ ID string } }
 				must(json.Unmarshal([]byte(contents(cfg)), &state))
 				prefix := state.Providers[2].ID + "/"
@@ -337,11 +344,12 @@ func writes() {
 				fields["name"] = "Replacement"
 				delete(fields, "secret")
 				renamed := s.change("save", fields, "").Body
-				check(renamed.Providers[2].ID == fields["id"] && strings.Contains(contents(cfg), "fake-SECRET-before"), "rename changed identity")
+				check(renamed.Providers[2].ID == fields["id"] && strings.Contains(contents(cfg), "fake-SECRET-before") && strings.Contains(contents(cfg), "Replacement") && strings.Contains(s.list(), prefix), "rename changed identity")
 				fields["revision"] = renamed.Revision
 				fields["secret"] = "fake-SECRET-after"
 				rotated := s.change("save", fields, "").Body
-				check(rotated.Providers[2].ID == fields["id"], "rotation changed identity")
+				check(rotated.Providers[2].ID == fields["id"] && strings.Contains(s.list(), prefix), "rotation changed identity")
+				check(contents(client) == original && contents(settings) == prefs, "write changed client")
 				s.stop()
 				s = start(syscall.SOCK_STREAM, s.home)
 				s.read("inspect", true, 3)
@@ -381,4 +389,56 @@ func writes() {
 			fmt.Println("unchanged", scenario)
 		}()
 	}
+}
+
+// A local stream holds the old route. New lists must reflect removal
+// without interrupting the response that is already in progress.
+func removeWhileStreaming() {
+	s := launch(syscall.SOCK_STREAM)
+	defer s.stop()
+	s.client.Timeout = 10 * time.Second
+	release := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintln(w, `data: {"id":"fixture","object":"chat.completion.chunk","model":"demo","choices":[{"index":0,"delta":{"role":"assistant","content":"before"}}]}`)
+		fmt.Fprintln(w)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		fmt.Fprintln(w, `data: {"id":"fixture","object":"chat.completion.chunk","model":"demo","choices":[{"index":0,"delta":{"content":"after"},"finish_reason":"stop"}]}`)
+		fmt.Fprint(w, "\n"+"data: [DONE]\n\n")
+	}))
+	defer up.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	put(s.home+"/.config/magpie/providers.json", fmt.Sprintf(`{"providers":[{"id":"stream","name":"stream","chat":"%s/v1","models":["demo"],"key":"fake-SECRET"}]}`, up.URL), 0600)
+	snap := s.read("inspect", true, 1).Body
+	check(strings.Contains(s.list(), "stream/demo"), "stream fixture missing")
+	res, err := s.client.Post("http://plugin/v1/chat/completions", "application/json", strings.NewReader(`{"stream":true,"model":"stream/demo","messages":[{"role":"user","content":"ping"}]}`))
+	must(err)
+	defer res.Body.Close()
+	check(res.StatusCode == 200, "stream request")
+	r := bufio.NewReader(res.Body)
+	for {
+		line, err := r.ReadString('\n')
+		must(err)
+		if strings.Contains(line, "before") {
+			break
+		}
+	}
+	removed := s.change("remove", map[string]string{"id": snap.Providers[0].ID, "revision": snap.Revision}, "")
+	check(removed.Body.Total == 0 && removed.Body.Models == "empty" && !strings.Contains(s.list(), "stream/demo"), "stale list during stream")
+	close(release)
+	tail, err := io.ReadAll(r)
+	must(err)
+	check(bytes.Contains(tail, []byte("after")) && bytes.Contains(tail, []byte("[DONE]")), "stream interrupted")
+	fmt.Println("active stream survived removal")
 }

@@ -150,9 +150,9 @@ func cchManage(conn net.Conn, collect func(bool) (any, string), write func(strin
 		switch op.action {
 		case "inspect", "recheck":
 			body, code = collect(op.action == "recheck")
-			if op.action == "inspect" {
+			repair = op.action == "inspect" && code == "storage"
+			if op.action == "inspect" || code != "" {
 				inspected = code == ""
-				repair = code == "storage"
 			}
 		default:
 			if (op.action == "reset" && !repair) || (op.action != "reset" && !inspected) {
