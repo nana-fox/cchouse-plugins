@@ -3,3 +3,4 @@ Built from upstream github.com/yetone/magpie tag v0.1.6069 (commit 3273233ae53d0
 Modifications: added `cch-plugin` subcommand serving an allowlisted inference-only HTTP/SSE API over CCH_PLUGIN_SOCKET (AF_UNIX) with zero TCP listeners.
 The extension restricts further listen calls and refuses Claude subscription requests that need a TCP tool callback.
 An optional inherited Unix stream supports read-only provider discovery. The extension adapts login caching, configuration recovery and automatic persistence.
+An optional root-only Unix socket serves the embedded web console on the same gateway with per-opening HTTP authentication and no self-update or restart.

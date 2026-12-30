@@ -9,7 +9,7 @@ python3 magpie/build.py --test magpie-linux-arm64.tar.gz
 The race tests need a host C compiler. Omit `--test` for packaging alone.
 The script fetches [Magpie at 3273233a](https://github.com/yetone/magpie/tree/3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143)
 (or use `--mirror PATH` with a local Git repository containing that commit).
-It applies `entry.patch` and `directory.patch` and adds the files in `cli/`, `gateway/` and `provider/` to the corresponding upstream packages under `internal/`.
+It applies `entry.patch` and `directory.patch` and adds the files in `cli/`, `gateway/`, `gui/` and `provider/` to the corresponding upstream packages under `internal/`.
 The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
@@ -18,7 +18,7 @@ outputs using the same tool versions, including Python and zlib.
 The launcher passes `cch-plugin`, `CCH_PLUGIN_ID=magpie`, identical absolute
 `HOME` and `CCH_PLUGIN_DATA`, and a fresh `CCH_PLUGIN_SOCKET` in a private
 directory. The plugin requires Linux seccomp with thread synchronization.
-After opening the Unix socket it blocks further listen calls, including in
+After opening its Unix sockets it blocks further listen calls, including in
 helpers. Only the exact model routes in `cli/cch_plugin.go` reach the gateway.
 The internal health check sits outside the exported path prefix.
 The manifest retains the existing request headers for client compatibility.
@@ -63,6 +63,25 @@ Run `./managecheck /candidate` as root **only in a fresh offline Linux arm64
 guest** with loopback, procfs, a writable temporary directory, a POSIX shell
 and basic utilities. The candidate runs as uid 1200. The probe uses synthetic
 files, a local HTTP fixture and a stub executable. Discard the guest afterward.
+
+## In-guest console
+
+The optional final argument `--cch-web-v1` enables a separate `web.sock`
+(mode 0600) next to the model socket. The service still has no TCP listener.
+The guest daemon checks the running instance and relays traffic from a
+temporary random loopback port. The plugin accepts only root peers. A
+control stream initializes the upstream browser handler with the same
+gateway used for inference. A data stream can carry only HTTP for that
+opening. See `cli/cch_web.go` for the wire format.
+
+The browser exchanges a single-use ticket for a host-only HttpOnly cookie.
+A new opening replaces the previous session. Saving providers can change
+which models are available to clients immediately. Client setup affects
+the private service home. Flows requiring a TCP callback are unavailable.
+Restart and installation requests must go through the extension manager.
+An older guest can run inference and discovery without opening the console.
+The offline probe above checks Unix socket permissions, root admission and
+continued model service.
 
 ## Offline comparison
 

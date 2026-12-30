@@ -2,13 +2,14 @@
   "schema": 0,
   "id": "magpie",
   "name": "Magpie",
-  "version": "0.1.6071",
+  "version": "0.1.6072",
   "description": "Multi-provider LLM gateway running inside the isolated account VM",
   "arch": "linux-arm64",
   "entry": "bin/magpie",
   "args": [
     "cch-plugin",
-    "--cch-manage-v1"
+    "--cch-manage-v1",
+    "--cch-web-v1"
   ],
   "health": {
     "path": "/healthz",

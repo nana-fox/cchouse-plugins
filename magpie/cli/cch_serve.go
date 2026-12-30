@@ -1,19 +1,22 @@
 package cli
 
 import (
+	"errors"
 	"net"
+	"net/http"
 	"os"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/gui"
 	"github.com/yetone/magpie/internal/provider"
 )
 
 func runCCHPlugin(args []string) error {
-	manage := len(args) == 1 && args[0] == "--cch-manage-v1"
-	if manage {
-		args = nil
+	manage, web, ok := cchOptions(args)
+	if !ok {
+		return errors.New("invalid cch-plugin options")
 	}
-	path, err := cchSocket(args)
+	path, err := cchSocket(nil)
 	if err != nil {
 		return err
 	}
@@ -34,12 +37,24 @@ func runCCHPlugin(args []string) error {
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
+	var view net.Listener
+	if web {
+		view = openWeb(path)
+		if view != nil {
+			defer view.Close()
+		}
+	}
 	if err := cchSealListeners(); err != nil {
 		return err
+	}
+	gw := gateway.New()
+	if view != nil {
+		gui.Version = gateway.Version
+		go serveWeb(view, cchRoot, func() http.Handler { return gui.CCHWeb(gw) })
 	}
 	directory := provider.StartCCHDirectory()
 	if channel != nil {
 		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) })
 	}
-	return cchServer(gateway.New().Handler()).Serve(l)
+	return cchServer(gw.Handler()).Serve(l)
 }

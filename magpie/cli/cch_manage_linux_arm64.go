@@ -36,3 +36,20 @@ func cchChannel(requested bool) (net.Conn, error) {
 	conn, _ := net.FileConn(original)
 	return conn, nil
 }
+
+func cchRoot(conn net.Conn) bool {
+	sock, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := sock.SyscallConn()
+	if err != nil {
+		return false
+	}
+	root := false
+	err = raw.Control(func(fd uintptr) {
+		cred, e := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		root = e == nil && cred.Uid == 0 && cred.Pid > 0
+	})
+	return err == nil && root
+}

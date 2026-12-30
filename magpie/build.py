@@ -72,14 +72,15 @@ def main():
         if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src).strip() != REV.encode():
             raise SystemExit("unexpected upstream revision")
         run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch")
-        for package_name in ("cli", "gateway", "provider"):
+        for package_name in ("cli", "gateway", "provider", "gui"):
             for file in sorted((HERE / package_name).glob("*.go")):
                 with (src / "internal" / package_name / file.name).open("xb") as dest:
                     dest.write(file.read_bytes())
         if args.test:
             run("go", "test", "-p", "2", "-race", "-count=1",
                 "./internal/cli/cch_plugin.go", "./internal/cli/cch_plugin_test.go",
-                "./internal/cli/cch_manage.go", "./internal/cli/cch_manage_test.go")
+                "./internal/cli/cch_manage.go", "./internal/cli/cch_manage_test.go",
+                "./internal/cli/cch_web.go", "./internal/cli/cch_web_test.go")
             # Compile the real packages with only this overlay's tests. The
             # upstream gateway has thousands of unrelated test sources.
             tests = Path(temp) / "tests.json"

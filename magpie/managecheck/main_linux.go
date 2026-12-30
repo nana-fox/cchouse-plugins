@@ -55,7 +55,7 @@ func launch(kind int) *service {
 	}
 	socket := home + "/api"
 	s := &service{home: home}
-	cmd := exec.Command(os.Args[1], "cch-plugin", "--cch-manage-v1")
+	cmd := exec.Command(os.Args[1], "cch-plugin", "--cch-manage-v1", "--cch-web-v1")
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "CCH_PLUGIN_DATA=" + home, "CCH_PLUGIN_SOCKET=" + socket, "CCH_PLUGIN_ID=magpie", "PATH=" + home + ":/usr/bin:/bin", "USER=cchp-magpie"}
 	if os.Geteuid() == 0 {
@@ -165,11 +165,36 @@ case "$(cat "$HOME/mode")" in
 esac
 `
 
+// Even a process sharing the service uid cannot install a session.
+func (s *service) webPeer(root bool) {
+	path := s.home + "/web.sock"
+	stat, err := os.Stat(path)
+	must(err)
+	check(stat.Mode().Perm() == 0600 && stat.Mode()&os.ModeSocket != 0, "web permissions")
+	c, err := net.Dial("unix", path)
+	must(err)
+	defer c.Close()
+	must(c.SetDeadline(time.Now().Add(4 * time.Second)))
+	_, err = io.WriteString(c, "C"+strings.Repeat("a", 32)+"\xc0\x00"+strings.Repeat("b", 64))
+	if root {
+		must(err)
+	}
+	var reply [1]byte
+	n, err := c.Read(reply[:])
+	if root {
+		must(err)
+		check(n == 1 && reply[0] == 'R', "missing readiness")
+	} else {
+		check(n == 0 && err != nil && !os.IsTimeout(err), "non-root web connection accepted")
+	}
+}
+
 func main() {
 	if os.Geteuid() == 1200 && len(os.Args) == 3 && os.Args[2] == "untrusted" {
 		s := launch(syscall.SOCK_STREAM)
 		defer s.stop()
 		s.models()
+		s.webPeer(false)
 		s.send("inspect")
 		must(s.conn.SetDeadline(time.Now().Add(500 * time.Millisecond)))
 		_, err := s.reader.ReadByte()
@@ -192,6 +217,8 @@ func main() {
 	fmt.Println("absent, wrong file and datagram descriptors: model service OK")
 	s := launch(syscall.SOCK_STREAM)
 	defer s.stop()
+	s.webPeer(true)
+	s.models()
 	s.read("recheck", true, 0)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
