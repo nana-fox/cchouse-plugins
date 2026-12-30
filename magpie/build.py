@@ -61,6 +61,11 @@ def main():
     print(f"Magpie {UPSTREAM_VERSION} ({REV}), adapter {ADAPTER_REVISION}, package {package_version}", flush=True)
     env = dict(os.environ, GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local",
                GOMAXPROCS="2")
+    # GOENV=off only ignores the Go config file. Start tests on the host
+    # toolchain defaults and set the archive target explicitly below.
+    for key in ("GOOS", "GOARCH", "GOARM64", "GOEXPERIMENT", "GOFIPS140",
+                "GOROOT", "GODEBUG", "GO_EXTLINK_ENABLED", "GOCACHEPROG", "CGO_ENABLED"):
+        env.pop(key, None)
     version = subprocess.check_output(["go", "env", "GOVERSION"], env=env, text=True)
     if version.strip() != "go1.27.5":
         raise SystemExit("Go 1.27.5 is required")

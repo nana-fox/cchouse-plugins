@@ -1,10 +1,15 @@
 package gateway
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -15,9 +20,10 @@ func TestCCHSubscriptionTools(t *testing.T) {
 	}
 	t.Setenv("MAGPIE_NO_ACCOUNTS", "1")
 	// Stop at CLI discovery. Even the positive control cannot start a real agent.
-	lookups := 0
-	original := claudeFind
-	defer func() { claudeFind = original }()
+	lookups, downloads := 0, 0
+	original, originalFetch := claudeFind, fetchClaudeCode
+	defer func() { claudeFind, fetchClaudeCode = original, originalFetch }()
+	fetchClaudeCode = func() (bool, error) { downloads++; return true, nil }
 	claudeFind = func() string { lookups++; return "" }
 	s := New()
 	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
@@ -33,12 +39,90 @@ func TestCCHSubscriptionTools(t *testing.T) {
 	if code != 400 || retryable(code, rec.Body.Bytes()) || lookups != 0 {
 		t.Fatalf("tool refusal must be final and precede CLI launch, got %d", code)
 	}
-	if code, _ = ask("[]"); code == 400 || lookups == 0 {
-		t.Fatalf("plain request should reach CLI discovery, got %d", code)
+	if downloads != 0 {
+		t.Fatal("refused tool request tried to download")
 	}
-	lookups = 0
+	for _, console := range []string{"", "1"} {
+		t.Setenv("CCH_CONSOLE", console)
+		tools := "[]"
+		if console == "1" {
+			tools = `[{"name":"example","input_schema":{"type":"object"}}]`
+		}
+		lookups, downloads = 0, 0
+		code, rec = ask(tools)
+		msg := rec.Body.String()
+		if code != 503 || lookups == 0 || downloads != 0 || strings.Contains(msg, "downloading") || !strings.Contains(msg, "install Claude Code in this environment") {
+			t.Errorf("console=%q lookups=%d downloads=%d status=%d message=%q", console, lookups, downloads, code, msg)
+		}
+	}
+	claudeFind = func() string { return "/fixture/claude" }
+	if cli, err := claudeToRun(); err != nil || cli.path != "/fixture/claude" || downloads != 0 {
+		t.Fatalf("existing CLI: path=%q downloads=%d err=%v", cli.path, downloads, err)
+	}
+	claudeFind = func() string { return "" }
+	t.Setenv("CCH_PLUGIN_SOCKET", "")
+	downloads = 0
+	code, rec = ask("[]")
+	if downloads != 1 || code != 503 || !strings.Contains(rec.Body.String(), "downloading") {
+		t.Errorf("upstream control: downloads=%d status=%d message=%q", downloads, code, rec.Body.String())
+	}
+}
+
+func TestCCHSubscriptionTooOld(t *testing.T) {
+	originalFetch, originalFind := claudeFetchNewer, claudeForNeed
+	defer func() { claudeFetchNewer, claudeForNeed = originalFetch, originalFind }()
+	downloads, local := 0, ""
+	claudeFetchNewer = func(context.Context, claudecode.Need) (string, error) {
+		downloads++
+		return "", claudecode.ErrNewerDownloading
+	}
+	claudeForNeed = func(claudecode.Need) string { return local }
+	refusal := claudeTooOldIn(400, claudeTooOldCode, "Claude Code 2.1.337 does not support this model; version 2.1.990 or newer is required")
+	if refusal == nil || !refusal.need.Set() {
+		t.Fatal("expected version refusal")
+	}
+	ask := func() (int, string) {
+		return refusal.fetch(t.Context(), refusal.need, claudeCLI{path: "old"}, time.Second)
+	}
+	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
+	if code, msg := ask(); downloads != 0 || code != 400 || strings.Contains(msg, "downloading") || !strings.Contains(msg, "update Claude Code in this environment") {
+		t.Errorf("outdated CLI: downloads=%d status=%d message=%q", downloads, code, msg)
+	}
+	local = "newer"
+	if _, msg := ask(); downloads != 0 || msg != "" {
+		t.Errorf("existing copy: downloads=%d message=%q", downloads, msg)
+	}
+	t.Setenv("CCH_PLUGIN_SOCKET", "")
+	downloads, local = 0, ""
+	if code, msg := ask(); downloads != 1 || code != 503 || !strings.Contains(msg, "downloading") {
+		t.Errorf("upstream control: downloads=%d status=%d message=%q", downloads, code, msg)
+	}
+}
+
+func TestCCHCallbackRoundTrip(t *testing.T) {
+	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
 	t.Setenv("CCH_CONSOLE", "1")
-	if code, _ = ask(`[{"name":"example","input_schema":{"type":"object"}}]`); code == 400 || lookups == 0 {
-		t.Fatalf("console request with tools should reach CLI discovery, got %d", code)
+	s := &Server{subscription: newSubscriptionBridge()}
+	defer bridges.Delete(s.subscription)
+	run := &subscriptionRun{bridge: s.subscription, pending: make(map[string]chan mcpToolResult)}
+	s.subscription.runs["fixture-token"] = run
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	run.onCall = func(id, name string, args json.RawMessage) {
+		if id != "call-1" || name != "echo" || string(args) != `{"value":"ping"}` || s.subscription.calls[id] != run {
+			t.Fatal("callback did not reach the expected run")
+		}
+		if _, err := run.continueWith(ctx, []Part{{CallID: id, Text: "pong"}}, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := `{"tool_call_id":"call-1","name":"echo","arguments":{"value":"ping"}}`
+	req := httptest.NewRequestWithContext(ctx, "POST", claudeMCPPath+"fixture-token", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	s.WithCCHCallbacks(http.NotFoundHandler()).ServeHTTP(rec, req)
+	var result mcpToolResult
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.IsError ||
+		len(result.Content) != 1 || result.Content[0]["text"] != "pong" || len(run.pending) != 0 || len(s.subscription.calls) != 0 {
+		t.Fatalf("unexpected callback response: %d %s", rec.Code, rec.Body)
 	}
 }

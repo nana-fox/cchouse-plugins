@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yetone/magpie/internal/claudecode"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -520,4 +522,26 @@ func TestCCHReadOnlyLoginMetadata(t *testing.T) {
 		}
 	}
 	t.Fatal("console did not keep plugin status")
+}
+
+func TestCCHClaudeDownloadPolicy(t *testing.T) {
+	isolateCCH(t)
+	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
+	defer ClaudeExecutableForTest(func() string { return "" })()
+	original, previous := downloadClaudeCode, claudeCodeFetch.run
+	claudeCodeFetch.run = nil
+	defer func() { downloadClaudeCode, claudeCodeFetch.run = original, previous }()
+	var installs atomic.Int32
+	downloadClaudeCode = func(context.Context) error { installs.Add(1); return nil }
+	if started, err := FetchClaudeCode(); started || err != claudecode.ErrDownloadOff || claudeCodeFetch.run != nil {
+		t.Fatal("automatic fetch must be refused before starting an installer")
+	}
+	// As in 6072, the explicit sign-in installer is a separate choice.
+	cli, missing := missingCLI("claude")
+	if !missing || cli.native == nil {
+		t.Fatal("expected the sign-in installer to remain available")
+	}
+	if err := cli.native(t.Context()); err != nil || installs.Load() != 1 {
+		t.Fatalf("sign-in installer: calls=%d err=%v", installs.Load(), err)
+	}
 }

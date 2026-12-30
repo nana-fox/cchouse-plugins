@@ -4,3 +4,4 @@ Modifications: added `cch-plugin` subcommand serving an allowlisted inference-on
 With launcher approval, one guest loopback port serves the Magpie page and Claude tool callbacks. Further listen calls are blocked. Without approval the extension has no TCP listener, refuses subscription tools and keeps providers read-only.
 An optional inherited Unix stream supports provider discovery and opening the console in the guest. The extension adapts login caching, configuration recovery and automatic persistence.
 Plugin mode disables upstream update checks, installation and restart.
+Plugin mode also disables automatic Claude Code downloads. Explicit installation and user-initiated sign-in retain their previous behavior.

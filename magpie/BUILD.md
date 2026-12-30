@@ -27,6 +27,8 @@ The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
 outputs using the same tool versions, including Python and zlib.
+The script ignores host Go configuration files, flags, experiments and
+FIPS selection. It keeps the configured module and build cache locations.
 
 The launcher passes `cch-plugin`, `CCH_PLUGIN_ID=magpie`, identical absolute
 `HOME` and `CCH_PLUGIN_DATA`, and a fresh `CCH_PLUGIN_SOCKET` in a private
@@ -56,6 +58,24 @@ agents, saved logins and plugin accounts. A separate service home and
 restricted executable search path affect what it finds. See upstream
 `internal/settings/accounts.go` and `internal/provider/account.go` (Accounts).
 A successful health check gives no assurance of model access.
+
+## Claude Code and rollback
+
+With `CCH_PLUGIN_SOCKET` set, neither a missing CLI nor a version rejection
+starts a Claude Code download. Install or update Claude Code in the environment
+if prompted. A suitable local copy, including an earlier download allowed by
+the user's settings, can still serve a request. Adding a setup token, importing
+accounts, changing context-mode and background maintenance cannot install it.
+The upstream automatic download switch cannot override this policy. Turning
+the switch off also excludes earlier downloads from discovery, as upstream does.
+The explicit install command and user-initiated Claude sign-in retain the
+0.1.6072 behavior and can still install Claude Code.
+
+Back up `providers.json` before rolling back to 0.1.6072. That version
+ignores new fields such as `isolated`, `offUntil` and `onlyAgents`. It can
+reuse the CLI login, leave a timed pause in place indefinitely and ignore
+agent restrictions. When 0.1.6072 next writes the file, it drops these
+fields. Upgrading again cannot recover them without a backup.
 
 ## Provider discovery
 
