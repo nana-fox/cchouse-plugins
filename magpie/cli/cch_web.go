@@ -109,7 +109,7 @@ func (s *webSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if redirect {
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Location", "/")
+		w.Header().Set("Location", "/?view=providers")
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}

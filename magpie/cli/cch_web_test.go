@@ -74,7 +74,7 @@ func TestCCHWebSession(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			w := do("GET", auth, "none", "", "")
-			if w.Code == 303 && w.Header().Get("Location") == "/" {
+			if w.Code == 303 && w.Header().Get("Location") == "/?view=providers" {
 				cookies <- w.Result().Cookies()[0]
 			} else if w.Code != 403 {
 				t.Error("ticket response")
