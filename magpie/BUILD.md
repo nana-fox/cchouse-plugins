@@ -6,17 +6,29 @@ Use Git, Python 3.9+ and Go 1.27.5 on a Unix host. From the repository root, cho
 python3 magpie/build.py --test magpie-linux-arm64.tar.gz
 ```
 
-The race tests need a host C compiler. Omit `--test` for packaging alone.
-The script fetches [Magpie at 3273233a](https://github.com/yetone/magpie/tree/3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143)
+The race tests need a host C compiler. The adapter tests use temporary
+homes and local fixtures, including an ephemeral IPv4 loopback listener
+for the console, callback routing and an update feed. Omit `--test` for
+packaging alone.
+The script fetches [Magpie v0.1.8072 at 885ede2b](https://github.com/yetone/magpie/tree/885ede2bd4aec87f7617dffe77d29a94d7526879)
 (or use `--mirror PATH` with a local Git repository containing that commit).
-It applies `entry.patch`, `directory.patch` and `deps.patch` and adds the files in `cli/`, `gateway/` and `provider/` to the corresponding upstream packages under `internal/`.
-The dependency patch selects x/net v0.64.0, x/crypto v0.60.0, x/image v0.45.0
-and compress v1.20.2, along with the minimum required versions of x/sys,
-x/term, x/text and x/sync.
+It applies `entry.patch` and `directory.patch` and adds the files in `cli/`,
+`gateway/`, `gui/`, `library/` and `provider/` to the corresponding packages under `internal/`.
+Dependencies come directly from upstream go.mod and go.sum.
+
+Package `0.1.8072` is adapter revision `r1` of upstream `v0.1.8072`.
+The manifest uses a strictly increasing three-part package version. Record
+the upstream tag, commit, package version and adapter revision in `NOTICE`.
+For another adapter release on the same tag, increment the revision and
+choose an unused package version above the last published one. Keep the
+embedded Magpie version tied to the upstream tag, even if the numbers diverge.
+
 The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
 outputs using the same tool versions, including Python and zlib.
+The script ignores host Go configuration files, flags, experiments and
+FIPS selection. It keeps the configured module and build cache locations.
 
 The launcher passes `cch-plugin`, `CCH_PLUGIN_ID=magpie`, identical absolute
 `HOME` and `CCH_PLUGIN_DATA`, and a fresh `CCH_PLUGIN_SOCKET` in a private
@@ -33,9 +45,9 @@ user's home for agent discovery and a separate XDG directory for Magpie.
 The page and authenticated tool callbacks share one ephemeral IPv4 loopback
 listener and the same gateway as the Unix socket. The page uses upstream
 authentication with a fresh key on each start. Upstream provider writes
-are enabled. Self-installation and restarts are disabled. Without a grant
-the service retains its dedicated user, read-only providers, no TCP
-listener and HTTP 400 for subscription requests with tools.
+are enabled. Update checks, self-installation and restarts are disabled in
+both modes. Without a grant the service retains its dedicated user, read-only
+providers, no TCP listener and HTTP 400 for subscription requests with tools.
 SOCKS bridges and terminal tools that require their own listener are also
 unavailable. On Linux arm64, `--test` includes the subprocess test that
 attempts new TCP listeners. On other hosts this kernel check is skipped.
@@ -46,6 +58,25 @@ agents, saved logins and plugin accounts. A separate service home and
 restricted executable search path affect what it finds. See upstream
 `internal/settings/accounts.go` and `internal/provider/account.go` (Accounts).
 A successful health check gives no assurance of model access.
+
+## Claude Code and rollback
+
+With `CCH_PLUGIN_SOCKET` set, neither a missing CLI nor a version rejection
+starts a Claude Code download. Install or update Claude Code in the environment
+if prompted. A suitable local copy, including an earlier download allowed by
+the user's settings, can still serve a request. Adding a setup token, importing
+accounts, enabling, disabling or updating context-mode and background maintenance
+cannot install Claude Code.
+The upstream automatic download switch cannot override this policy. Turning
+the switch off also excludes earlier downloads from discovery, as upstream does.
+The explicit install command and user-initiated Claude sign-in retain the
+0.1.6072 behavior and can still install Claude Code.
+
+Back up `providers.json` before rolling back to 0.1.6072. That version
+ignores new fields such as `isolated`, `offUntil` and `onlyAgents`. It can
+reuse the CLI login, leave a timed pause in place indefinitely and ignore
+agent restrictions. When 0.1.6072 next writes the file, it drops these
+fields. Upgrading again cannot recover them without a backup.
 
 ## Provider discovery
 
@@ -63,8 +94,17 @@ can refresh status in the background. Neither operation fetches a model list.
 Counts reflect exposed models, including local catalogs. A null count is
 unknown. Discovery failures, including unverified third-party sources, make
 the result incomplete. Only fixed display names and instance-scoped identifiers
-are returned. The extension skips automatic login recording and configuration
-learning. A later inference request may have to retry the same adjustment.
+are returned. Discovery skips automatic login recording. Without a console
+grant, catalog edits (including learned settings) are rejected. Claude
+request failures and recoveries do not change saved sign-in status in
+that mode. An existing refusal remains in force for that credential because
+a retry would need to reserve its slot on disk. Console mode keeps the
+upstream retry behavior.
+
+Read-only provider settings do not mean a read-only filesystem. Inference
+can still persist refreshed credentials and runtime data such as usage in
+the private service home. Credential sync can also keep sign-out state
+when Claude Code explicitly clears its tokens.
 Recovery prefers a valid main configuration over its backup and repairs a
 missing or damaged copy in the private service directory. Reads may tighten
 the directory permissions to 0700. Unsafe backup paths are left alone and

@@ -1,8 +1,37 @@
+diff --git a/internal/claudecode/keep.go b/internal/claudecode/keep.go
+index 04e0d9ed..5b460367 100644
+--- a/internal/claudecode/keep.go
++++ b/internal/claudecode/keep.go
+@@ -63,7 +63,7 @@ func KeepCurrent(ctx context.Context) {
+ // is listed and replaced by the newest that does, and a newer release that
+ // doesn't is listed, removed and never downloaded again.
+ func keepOnce(ctx context.Context) (string, error) {
+-	if DownloadOff() {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" || DownloadOff() {
+ 		return "", nil
+ 	}
+ 	path, v := Downloaded()
+diff --git a/internal/claudecode/newer.go b/internal/claudecode/newer.go
+index 9df95207..3944275f 100644
+--- a/internal/claudecode/newer.go
++++ b/internal/claudecode/newer.go
+@@ -165,7 +165,7 @@ func FetchNewer(ctx context.Context, n Need) (string, error) {
+ 		if p := ForNeed(n); p != "" {
+ 			return p, nil
+ 		}
+-		if DownloadOff() {
++		if os.Getenv("CCH_PLUGIN_SOCKET") != "" || DownloadOff() {
+ 			return "", ErrDownloadOff
+ 		}
+ 		f := &newerFetch
+diff --git a/internal/cli/main.go b/internal/cli/main.go
+index fdd878b2..709221b1 100644
 --- a/internal/cli/main.go
 +++ b/internal/cli/main.go
-@@ -247,4 +247,12 @@
+@@ -286,6 +286,14 @@ var (
+ // Main runs magpie with os.Args, at the version the build was stamped with.
  func Main(v string) {
- 	version = v
+ 	version, catalog.Build = v, v
 +	if len(os.Args) > 1 && os.Args[1] == "cch-plugin" {
 +		gateway.Version = v
 +		if err := runCCHPlugin(os.Args[2:]); err != nil {
@@ -11,15 +40,73 @@
 +		}
 +		return
 +	}
+ 	log.SetOutput(applog.Stderr())
  	// before anything looks a name up: on Android, Go's resolver finds no
  	// resolv.conf and asks this machine's port 53, where nothing answers
+diff --git a/internal/gateway/claude_newer.go b/internal/gateway/claude_newer.go
+index 62d6750f..f164043b 100644
+--- a/internal/gateway/claude_newer.go
++++ b/internal/gateway/claude_newer.go
+@@ -6,6 +6,7 @@ import (
+ 	"log"
+ 	"maps"
+ 	"net/http"
++	"os"
+ 	"slices"
+ 	"strings"
+ 	"sync"
+@@ -246,6 +247,9 @@ func (t *claudeTooOld) answer(ctx context.Context, a newerAsk, ran claudeCLI, ve
+ 	}
+ 	noteClaudeNeed(a, t)
+ 	once := redo == "" && !begun && ctx.Err() == nil
++	if redo == newerCode && os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false, http.StatusBadRequest, msg + " (magpie: " + cchClaudeUpdate + ".)"
++	}
+ 	if redo == newerCode {
+ 		log.Printf("claude: Anthropic refused %s as made by too old a Claude Code again, on %s", a.what(t), version)
+ 		return false, http.StatusBadRequest, msg + " (magpie: this turn was asked again on a newer Claude Code already, and refused there too.)"
+@@ -279,11 +283,23 @@ func (a newerAsk) what(t *claudeTooOld) string {
+ 	return a.model
+ }
+
++const cchClaudeUpdate = "update Claude Code in this environment, then try again"
++
+ // fetch has a Claude Code that is what n asks for here, downloaded when
+ // none is and wait allows, or says why not, with the status a request that
+ // needs it is answered with. ran is the one that was refused.
+ func (t *claudeTooOld) fetch(ctx context.Context, n claudecode.Need, ran claudeCLI, wait time.Duration) (code int, why string) {
+ 	code = http.StatusBadRequest
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		// A suitable local copy can still serve the retry, including a
++		// previous download. Never start a new download for a request.
++		if n.Set() && ran.wsl == nil {
++			if p := claudeForNeed(n); p != "" && p != ran.path {
++				return code, ""
++			}
++		}
++		return code, "Claude Code is too old: " + cchClaudeUpdate
++	}
+ 	if !n.Set() {
+ 		return code, "Claude Code here is older than Anthropic asks for: update it with `claude update`"
+ 	}
+diff --git a/internal/gateway/claude_subscription.go b/internal/gateway/claude_subscription.go
+index f924267d..f1ba019d 100644
 --- a/internal/gateway/claude_subscription.go
 +++ b/internal/gateway/claude_subscription.go
-@@ -8604,6 +8604,13 @@
+@@ -971,6 +971,9 @@ func claudeToRun() (claudeCLI, error) {
+ 	if err == nil {
+ 		return binary, nil
+ 	}
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return claudeCLI{}, &claudeMissing{errors.New(claudeMissingSaid + ": install Claude Code in this environment, then try again")}
++	}
+ 	switch fetching, ferr := fetchClaudeCode(); {
+ 	case errors.Is(ferr, claudecode.ErrDownloadOff):
+ 		// the user turned magpie's download off (Alex on Discord): say
+@@ -9669,6 +9672,13 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
  		req.Tools = append(slices.Clone(req.Tools), advisorToolDef())
  	}
--
-+
+
 +	// Check all tools, including synthesized ones, before reusing or starting
 +	// a run. Only console mode has a listener for the tool callback.
 +	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && os.Getenv("CCH_CONSOLE") != "1" && len(req.Tools) != 0 {
@@ -30,18 +117,93 @@
  	// Register before claiming a run or sending this turn. A replacement
  	// can arrive as soon as the client disconnects, even during start.
  	var checkpoint *cancelTurn
+diff --git a/internal/gui/providers.go b/internal/gui/providers.go
+index 83739e9e..616e9966 100644
+--- a/internal/gui/providers.go
++++ b/internal/gui/providers.go
+@@ -5430,7 +5430,9 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
+ 		}
+ 		// the account's requests run through Claude Code, which no
+ 		// sign-in downloaded for it (Alex on Discord, in Docker)
+-		fetchClaudeCode()
++		if os.Getenv("CCH_PLUGIN_SOCKET") == "" {
++			fetchClaudeCode()
++		}
+ 		writeJSON(rw, map[string]string{"user": user})
+ 	})
+ 	// Accounts brought in from another tool's export (Antigravity's, from
+@@ -5505,7 +5507,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
+ 			}
+ 			res = append(res, more...)
+ 		}
+-		if in.Agent == "claude" && slices.ContainsFunc(res, func(a provider.ImportedAccount) bool {
++		if os.Getenv("CCH_PLUGIN_SOCKET") == "" && in.Agent == "claude" && slices.ContainsFunc(res, func(a provider.ImportedAccount) bool {
+ 			return a.Status == "added" || a.Status == "updated" || a.Status == "exists"
+ 		}) {
+ 			// as for a setup-token: no sign-in downloaded Claude Code
+diff --git a/internal/gui/update.go b/internal/gui/update.go
+index 7ec0bf73..befe165d 100644
+--- a/internal/gui/update.go
++++ b/internal/gui/update.go
+@@ -662,6 +662,9 @@ func (u *updater) refreshLatest(s settings.Settings) {
+ // already downloaded checks too: a newer one out since takes its place
+ // when it gives way (givesWay).
+ func (u *updater) begin() bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+ 	defer u.mu.Unlock()
+ 	if u.state == "checking" || u.state == "downloading" {
+@@ -679,6 +682,9 @@ func (u *updater) begin() bool {
+ var checkWait = 10 * time.Minute
+
+ func (u *updater) run() {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return
++	}
+ 	ctx := context.Background()
+ 	cctx, cancel := context.WithTimeout(ctx, checkWait)
+ 	defer cancel()
+@@ -909,6 +915,9 @@ func (u *updater) run() {
+ // and a folder that needs one waits for the next restart. A failure keeps
+ // the staged version, so the restart can be tried again.
+ func (u *updater) install(ask bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+ 	defer u.mu.Unlock()
+ 	if u.replaced() {
+@@ -1419,6 +1428,9 @@ func restartInto(web, window bool, view string, bySelf bool) bool {
+ // restartAs is restartInto with the window, by itself, asked for
+ // minimised (bySelfWindow).
+ func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	if pending.Load() != nil {
+ 		return false // a handover under way restarts already
+ 	}
+diff --git a/internal/gui/web.go b/internal/gui/web.go
+index 815f1b08..0ccad015 100644
 --- a/internal/gui/web.go
 +++ b/internal/gui/web.go
-@@ -94,2 +94,6 @@
+@@ -93,6 +93,10 @@ const webRunKey = "MAGPIE_WEB_RUNKEY"
+ // LazyCat box, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in
+ // without it, signed in to the box (webBoxSignIn).
  func StartWeb(addr, version string) (*Web, error) {
 +	return StartWithGateway(addr, version, nil)
 +}
 +
 +func StartWithGateway(addr, version string, gw *gateway.Server) (*Web, error) {
  	Version = version
-@@ -143,2 +147,15 @@
+ 	key, fixed, err := webKey()
+ 	if err != nil {
+@@ -143,6 +147,19 @@ func StartWeb(addr, version string) (*Web, error) {
+ 	if box != nil {
  		w.BoxLink = gateway.LazyCatURL() + "/"
-+	}
+ 	}
 +	if gw != nil {
 +		if err := os.Setenv("MAGPIE_ADDR", w.Addr); err != nil {
 +			ln.Close()
@@ -54,24 +216,44 @@
 +		}
 +		go w.srv.Serve(ln)
 +		return w, nil
++	}
+ 	rotateWallpaperDir()
+ 	w.srv = &http.Server{
+ 		Handler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),
+diff --git a/internal/library/ctxmode.go b/internal/library/ctxmode.go
+index 1e32b866..b64b69d8 100644
+--- a/internal/library/ctxmode.go
++++ b/internal/library/ctxmode.go
+@@ -256,6 +256,9 @@ func ctxCant(a *agent.Agent) (wsl string, noCLI bool) {
+ // magpie's cache, as the Claude sign-in does for a machine with none, and
+ // is its path. A var so tests never reach the network.
+ var ctxGetClaude = func() (string, error) {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return "", errors.New("install Claude Code in this environment before changing or updating context-mode")
++	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+ 	defer cancel()
+ 	r, err := claudecode.Latest(ctx)
+diff --git a/internal/provider/claude_code_fetch.go b/internal/provider/claude_code_fetch.go
+index 7946134a..d6bb55e6 100644
+--- a/internal/provider/claude_code_fetch.go
++++ b/internal/provider/claude_code_fetch.go
+@@ -3,6 +3,7 @@ package provider
+ import (
+ 	"context"
+ 	"log"
++	"os"
+ 	"sync"
+ 	"time"
+
+@@ -104,6 +105,10 @@ func fetchClaudeCode(ctx context.Context) error {
+ // the user turned the download off, which starts none. Both are zero
+ // when Claude Code is here.
+ func FetchClaudeCode() (fetching bool, err error) {
++	// This is the automatic path. Explicit sign-in uses fetchClaudeCode.
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false, claudecode.ErrDownloadOff
++	}
+ 	if _, ok := findClaudeCLI(); ok {
+ 		return false, nil
  	}
---- a/internal/gui/update.go
-+++ b/internal/gui/update.go
-@@ -616,2 +616,5 @@
- func (u *updater) run() {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return
-+	}
- 	ctx := context.Background()
-@@ -806,2 +809,5 @@
- func (u *updater) install(ask bool) bool {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return false
-+	}
- 	u.mu.Lock()
-@@ -1287,2 +1293,5 @@
- func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return false
-+	}
- 	if pending.Load() != nil {

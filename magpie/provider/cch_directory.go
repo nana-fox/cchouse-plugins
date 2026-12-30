@@ -159,7 +159,7 @@ func (d *CCHDirectory) collect(ctx context.Context, force bool, partial chan<- C
 		return CCHSnapshot{}, "storage"
 	}
 	manual, picks := ownOf(f)
-	own := ownFile{manual, picks, f.Order, keysTimed(manual)}
+	own := ownFile{manual, picks, f.Order, keysTimed(manual) || providersTimed(manual, picks)}
 	raw, err := json.Marshal(manual)
 	if err != nil {
 		return CCHSnapshot{}, "storage"

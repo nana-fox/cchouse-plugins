@@ -1,5 +1,7 @@
-Magpie extension for cchouse
-Built from upstream github.com/yetone/magpie tag v0.1.6069 (commit 3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143), licensed under the MIT License (see LICENSE and THIRD_PARTY_NOTICES).
+Magpie extension for cchouse 0.1.8072 (adapter revision r1)
+Built from upstream github.com/yetone/magpie tag v0.1.8072 (commit 885ede2bd4aec87f7617dffe77d29a94d7526879), licensed under the MIT License (see LICENSE and THIRD_PARTY_NOTICES).
 Modifications: added `cch-plugin` subcommand serving an allowlisted inference-only HTTP/SSE API over CCH_PLUGIN_SOCKET (AF_UNIX).
 With launcher approval, one guest loopback port serves the Magpie page and Claude tool callbacks. Further listen calls are blocked. Without approval the extension has no TCP listener, refuses subscription tools and keeps providers read-only.
 An optional inherited Unix stream supports provider discovery and opening the console in the guest. The extension adapts login caching, configuration recovery and automatic persistence.
+Plugin mode disables upstream update checks, installation and restart.
+Plugin mode also disables automatic Claude Code downloads. Explicit installation and user-initiated sign-in retain their previous behavior.
