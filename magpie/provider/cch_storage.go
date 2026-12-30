@@ -105,10 +105,14 @@ func cchRecover() (file, bool, error) {
 	defer cchStorage.Unlock()
 	path := Path()
 	home, _ := os.UserHomeDir()
-	if path != filepath.Join(home, ".config", "magpie", "providers.json") {
+	dirs := []string{filepath.Join(home, ".config"), filepath.Dir(path)}
+	if os.Getenv("CCH_CONSOLE") == "1" && path == "/var/lib/cch-plugins/.user/magpie/providers.json" {
+		// guestd owns and pins the parent. Only the service directory is user-owned.
+		dirs = dirs[1:]
+	} else if path != filepath.Join(home, ".config", "magpie", "providers.json") {
 		return file{}, false, errCCHStorage
 	}
-	for _, dir := range []string{filepath.Join(home, ".config"), filepath.Dir(path)} {
+	for _, dir := range dirs {
 		st, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
 			return file{}, true, nil
