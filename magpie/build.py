@@ -54,8 +54,8 @@ def main():
     env = dict(os.environ, GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local",
                GOMAXPROCS="2")
     version = subprocess.check_output(["go", "env", "GOVERSION"], env=env, text=True)
-    if version.strip() != "go1.27.4":
-        raise SystemExit("Go 1.27.4 is required")
+    if version.strip() != "go1.27.5":
+        raise SystemExit("Go 1.27.5 is required")
     if args.output.exists():
         raise SystemExit("choose a new archive name")
     with tempfile.TemporaryDirectory() as temp:
@@ -71,7 +71,7 @@ def main():
         run("git", "checkout", "-q", "--detach", "FETCH_HEAD")
         if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src).strip() != REV.encode():
             raise SystemExit("unexpected upstream revision")
-        run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch")
+        run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch", HERE / "deps.patch")
         for package_name in ("cli", "gateway", "provider"):
             for file in sorted((HERE / package_name).glob("*.go")):
                 with (src / "internal" / package_name / file.name).open("xb") as dest:

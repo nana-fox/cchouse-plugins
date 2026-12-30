@@ -1,6 +1,6 @@
 # Building the Magpie extension
 
-Use Git, Python 3.9+ and Go 1.27.4 on a Unix host. From the repository root, choose a new output filename.
+Use Git, Python 3.9+ and Go 1.27.5 on a Unix host. From the repository root, choose a new output filename.
 
 ```sh
 python3 magpie/build.py --test magpie-linux-arm64.tar.gz
@@ -9,7 +9,10 @@ python3 magpie/build.py --test magpie-linux-arm64.tar.gz
 The race tests need a host C compiler. Omit `--test` for packaging alone.
 The script fetches [Magpie at 3273233a](https://github.com/yetone/magpie/tree/3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143)
 (or use `--mirror PATH` with a local Git repository containing that commit).
-It applies `entry.patch` and `directory.patch` and adds the files in `cli/`, `gateway/` and `provider/` to the corresponding upstream packages under `internal/`.
+It applies `entry.patch`, `directory.patch` and `deps.patch` and adds the files in `cli/`, `gateway/` and `provider/` to the corresponding upstream packages under `internal/`.
+The dependency patch selects x/net v0.64.0, x/crypto v0.60.0, x/image v0.45.0
+and compress v1.20.2, along with the minimum required versions of x/sys,
+x/term, x/text and x/sync.
 The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
