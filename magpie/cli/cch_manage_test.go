@@ -13,6 +13,9 @@ const firstCheck = `{"seq":1,"action":"recheck","body":{}}`
 const secondRead = `{"seq":2,"action":"inspect","body":{}}`
 
 func TestCCHFrame(t *testing.T) {
+	if _, action, ok := cchRequest([]byte(`{"seq":1,"action":"console","body":{}}`), 0); !ok || action != "console" {
+		t.Fatal("console request rejected")
+	}
 	jump := []byte(strings.Replace(secondRead, "2", "3", 1))
 	for _, prev := range []uint64{1, 3, 4} {
 		if _, _, ok := cchRequest(jump, prev); ok != (prev == 1) {

@@ -26,6 +26,11 @@ func runCCHPlugin(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !console || channel == nil {
+		if err := os.Unsetenv("CCH_CONSOLE"); err != nil {
+			return err
+		}
+	}
 	if channel != nil {
 		defer channel.Close()
 	}

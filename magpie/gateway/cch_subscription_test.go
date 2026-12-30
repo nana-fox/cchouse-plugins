@@ -21,6 +21,7 @@ func TestCCHSubscriptionTools(t *testing.T) {
 	claudeFind = func() string { lookups++; return "" }
 	s := New()
 	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
+	t.Setenv("CCH_CONSOLE", "")
 	ask := func(tools string) (int, *httptest.ResponseRecorder) {
 		body := `{"model":"claude-sonnet-5","max_tokens":16,"tools":` + tools + `,"messages":[{"role":"user","content":"ping"}]}`
 		rec := httptest.NewRecorder()
@@ -34,5 +35,10 @@ func TestCCHSubscriptionTools(t *testing.T) {
 	}
 	if code, _ = ask("[]"); code == 400 || lookups == 0 {
 		t.Fatalf("plain request should reach CLI discovery, got %d", code)
+	}
+	lookups = 0
+	t.Setenv("CCH_CONSOLE", "1")
+	if code, _ = ask(`[{"name":"example","input_schema":{"type":"object"}}]`); code == 400 || lookups == 0 {
+		t.Fatalf("console request with tools should reach CLI discovery, got %d", code)
 	}
 }

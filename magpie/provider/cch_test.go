@@ -366,3 +366,21 @@ func TestCCHExpiredDiscovery(t *testing.T) {
 		t.Fatalf("expired discovery: complete=%v models=%s total=%d", s.Complete, s.Models, s.Total)
 	}
 }
+
+func TestCCHStoreRequiresConsole(t *testing.T) {
+	d := isolateCCH(t)
+	save := cchActive
+	cchActive = d
+	defer func() { cchActive = save }()
+	t.Setenv("CCH_CONSOLE", "")
+	if err := store(file{}); err == nil || err.Error() != "read-only extension" {
+		t.Fatal("legacy mode allowed a write")
+	}
+	if _, err := os.Stat(Path()); !os.IsNotExist(err) {
+		t.Fatal("legacy mode touched the catalog")
+	}
+	t.Setenv("CCH_CONSOLE", "1")
+	if err := store(file{}); err != nil {
+		t.Fatal(err)
+	}
+}

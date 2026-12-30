@@ -21,13 +21,21 @@ outputs using the same tool versions, including Python and zlib.
 The launcher passes `cch-plugin`, `CCH_PLUGIN_ID=magpie`, identical absolute
 `HOME` and `CCH_PLUGIN_DATA`, and a fresh `CCH_PLUGIN_SOCKET` in a private
 directory. The plugin requires Linux seccomp with thread synchronization.
-After opening the Unix socket it blocks further listen calls, including in
-helpers. Only the exact model routes in `cli/cch_plugin.go` reach the gateway.
+After binding the Unix socket and any authorized console listener it
+blocks further listen calls, including in helpers. Only the exact model routes in `cli/cch_plugin.go` reach the gateway.
 The internal health check sits outside the exported path prefix.
 The manifest retains the existing request headers for client compatibility.
 The launcher skips standalone client setup, migrations and background
-keepalives. Claude subscription runs with tools are refused because their
-upstream helper expects a TCP callback server. The extension has none.
+keepalives.
+The console requires the manifest argument `--cch-console`, a management
+stream and the host grant `CCH_CONSOLE=1`. This mode uses the environment
+user's home for agent discovery and a separate XDG directory for Magpie.
+The page and authenticated tool callbacks share one ephemeral IPv4 loopback
+listener and the same gateway as the Unix socket. The page uses upstream
+authentication with a fresh key on each start. Upstream provider writes
+are enabled. Self-installation and restarts are disabled. Without a grant
+the service retains its dedicated user, read-only providers, no TCP
+listener and HTTP 400 for subscription requests with tools.
 SOCKS bridges and terminal tools that require their own listener are also
 unavailable. On Linux arm64, `--test` includes the subprocess test that
 attempts new TCP listeners. On other hosts this kernel check is skipped.
@@ -43,9 +51,11 @@ A successful health check gives no assurance of model access.
 
 The manifest also passes `--cch-manage-v1`. The launcher can supply fd 3,
 a connected Unix stream with a root peer. Missing or mismatched descriptors
-leave inference running. The stream accepts only `inspect` and `recheck`,
+leave inference running. The stream accepts `inspect`, `recheck` and `console`,
 with increasing sequence numbers starting at 1 and an empty JSON body.
 Requests and replies include a final LF and are limited to 16 and 64 KiB.
+The console action returns the sign-in link only to the guest launcher for
+immediate opening in the guest browser. Never log this response.
 Malformed input closes the stream. The HTTP routes do not expose this API.
 
 A recheck reads local files and can ask the Claude CLI for status. Inspect
