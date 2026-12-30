@@ -60,7 +60,7 @@ index 7e2c5ff..de232d6 100644
 @@ -1104,4 +1104,7 @@ func Routings() ([]string, error) {
  // file cut short.
  func store(f file) error {
-+	if cchActive != nil {
++	if cchActive != nil && os.Getenv("CCH_CONSOLE") != "1" {
 +		return errors.New("read-only extension")
 +	}
  	p := Path()

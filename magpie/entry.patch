@@ -21,8 +21,8 @@
 -
 +
 +	// Check all tools, including synthesized ones, before reusing or starting
-+	// a run. The socket launcher has no TCP server for the tool callback.
-+	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && len(req.Tools) != 0 {
++	// a run. Only console mode has a listener for the tool callback.
++	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && os.Getenv("CCH_CONSOLE") != "1" && len(req.Tools) != 0 {
 +		const reason = "Claude subscription tool callbacks unavailable in cch-plugin"
 +		return writeError(w, from, 400, reason), reason
 +	}
@@ -30,3 +30,48 @@
  	// Register before claiming a run or sending this turn. A replacement
  	// can arrive as soon as the client disconnects, even during start.
  	var checkpoint *cancelTurn
+--- a/internal/gui/web.go
++++ b/internal/gui/web.go
+@@ -94,2 +94,6 @@
+ func StartWeb(addr, version string) (*Web, error) {
++	return StartWithGateway(addr, version, nil)
++}
++
++func StartWithGateway(addr, version string, gw *gateway.Server) (*Web, error) {
+ 	Version = version
+@@ -143,2 +147,15 @@
+ 		w.BoxLink = gateway.LazyCatURL() + "/"
++	}
++	if gw != nil {
++		if err := os.Setenv("MAGPIE_ADDR", w.Addr); err != nil {
++			ln.Close()
++			return nil, err
++		}
++		page := Handler(webHost{quit}, gw)
++		w.srv = &http.Server{
++			Handler:           gw.WithCCHCallbacks(webHandler(port, key, where, box, page)),
++			ReadHeaderTimeout: 30 * time.Second,
++		}
++		go w.srv.Serve(ln)
++		return w, nil
+ 	}
+--- a/internal/gui/update.go
++++ b/internal/gui/update.go
+@@ -616,2 +616,5 @@
+ func (u *updater) run() {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return
++	}
+ 	ctx := context.Background()
+@@ -806,2 +809,5 @@
+ func (u *updater) install(ask bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+@@ -1287,2 +1293,5 @@
+ func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	if pending.Load() != nil {

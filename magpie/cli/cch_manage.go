@@ -14,7 +14,7 @@ import (
 // Read only the three scalar/empty fields. Walking tokens instead of
 // unmarshalling a struct also rejects duplicate and case-folded keys. No
 // value can nest past the empty object, including in an unknown field.
-func cchRequest(line []byte, previous uint64) (seq uint64, force bool, ok bool) {
+func cchRequest(line []byte, previous uint64) (seq uint64, action string, ok bool) {
 	if !utf8.Valid(line) {
 		return
 	}
@@ -42,10 +42,10 @@ func cchRequest(line []byte, previous uint64) (seq uint64, force bool, ok bool) 
 			}
 		case "action":
 			token, _ := dec.Token()
-			if token != "inspect" && token != "recheck" {
+			if token != "inspect" && token != "recheck" && token != "console" {
 				return
 			}
-			force = token == "recheck"
+			action = token.(string)
 		case "body":
 			if !take(json.Delim('{')) || !take(json.Delim('}')) {
 				return
@@ -58,7 +58,7 @@ func cchRequest(line []byte, previous uint64) (seq uint64, force bool, ok bool) 
 		return
 	}
 	_, err := dec.Token()
-	return seq, force, err == io.EOF
+	return seq, action, err == io.EOF
 }
 
 type cchReply struct {
@@ -68,7 +68,7 @@ type cchReply struct {
 	Code string `json:"code,omitempty"`
 }
 
-func cchManage(conn net.Conn, collect func(bool) (any, string)) {
+func cchManage(conn net.Conn, collect func(string) (any, string)) {
 	defer conn.Close()
 	r := bufio.NewReaderSize(conn, 16<<10)
 	var prev uint64
@@ -87,19 +87,19 @@ func cchManage(conn net.Conn, collect func(bool) (any, string)) {
 		if err != nil {
 			return
 		}
-		seq, force, valid := cchRequest(line, prev)
+		seq, action, valid := cchRequest(line, prev)
 		if !valid {
 			return
 		}
 		prev = seq
 		limit := 4 * time.Second
-		if force {
+		if action == "recheck" {
 			limit = 7500 * time.Millisecond
 		}
 		if conn.SetWriteDeadline(time.Now().Add(limit)) != nil {
 			return
 		}
-		body, code := collect(force)
+		body, code := collect(action)
 		msg := cchReply{Seq: seq, OK: code == "", Body: body}
 		if code != "" {
 			msg.Body = nil

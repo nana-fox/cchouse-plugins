@@ -8,7 +8,8 @@
   "entry": "bin/magpie",
   "args": [
     "cch-plugin",
-    "--cch-manage-v1"
+    "--cch-manage-v1",
+    "--cch-console"
   ],
   "health": {
     "path": "/healthz",
