@@ -13,23 +13,6 @@
 +	}
  	// before anything looks a name up: on Android, Go's resolver finds no
  	// resolv.conf and asks this machine's port 53, where nothing answers
---- a/internal/gateway/claude_subscription.go
-+++ b/internal/gateway/claude_subscription.go
-@@ -8604,6 +8604,13 @@
- 		req.Tools = append(slices.Clone(req.Tools), advisorToolDef())
- 	}
--
-+
-+	// Check all tools, including synthesized ones, before reusing or starting
-+	// a run. The socket launcher has no TCP server for the tool callback.
-+	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && len(req.Tools) != 0 {
-+		const reason = "Claude subscription tool callbacks unavailable in cch-plugin"
-+		return writeError(w, from, 400, reason), reason
-+	}
-+
- 	// Register before claiming a run or sending this turn. A replacement
- 	// can arrive as soon as the client disconnects, even during start.
- 	var checkpoint *cancelTurn
 --- a/internal/gui/web.go
 +++ b/internal/gui/web.go
 @@ -92,6 +92,10 @@
@@ -43,16 +26,19 @@
  	Version = version
  	key, fixed, err := webKey()
  	if err != nil {
-@@ -141,6 +145,16 @@
+@@ -141,6 +145,19 @@
  	w.Link = scheme + "://" + net.JoinHostPort(host, port) + "/?k=" + url.QueryEscape(key)
  	if box != nil {
  		w.BoxLink = gateway.LazyCatURL() + "/"
 +	}
 +	if gw != nil {
-+		// Serve only the signed-in page on this port. Keep inference on the Unix socket.
++		if err := os.Setenv("MAGPIE_ADDR", w.Addr); err != nil {
++			ln.Close()
++			return nil, err
++		}
 +		page := Handler(webHost{quit}, gw)
 +		w.srv = &http.Server{
-+			Handler:           webHandler(port, key, where, box, page),
++			Handler:           gw.WithCCHCallbacks(webHandler(port, key, where, box, page)),
 +			ReadHeaderTimeout: 30 * time.Second,
 +		}
 +		go w.srv.Serve(ln)
