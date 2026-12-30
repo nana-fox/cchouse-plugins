@@ -2,7 +2,7 @@
   "schema": 0,
   "id": "magpie",
   "name": "Magpie",
-  "version": "0.1.6071",
+  "version": "0.1.6072",
   "description": "Multi-provider LLM gateway running inside the isolated account VM",
   "arch": "linux-arm64",
   "entry": "bin/magpie",
