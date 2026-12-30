@@ -113,9 +113,18 @@ func (s *webSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
-	switch r.URL.Path {
-	case "/api/restart", "/api/update/install":
-		http.Error(w, "请在 cchouse 的扩展管理中操作", http.StatusForbidden)
+	// Keep version polling and page-presence notifications local. Never
+	// ask the feed, fetch notes, stage a download or replace this process.
+	path := r.URL.Path
+	switch {
+	case path == "/api/update" && (r.Method == "GET" || r.Method == "HEAD"):
+		r.URL.RawQuery = ""
+	case path == "/api/update/using" && r.Method == "POST":
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case path == "/api/restart", path == "/api/update", strings.HasPrefix(path, "/api/update/"),
+		strings.HasPrefix(path, "/api/settings/update-"):
+		http.Error(w, "请在 cchouse 的扩展管理中重启或更新 Magpie", http.StatusForbidden)
 		return
 	}
 	r.Header.Del("Cookie")

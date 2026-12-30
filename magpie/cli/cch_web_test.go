@@ -123,10 +123,16 @@ func TestCCHWebSession(t *testing.T) {
 			t.Fatal("accepted invalid header")
 		}
 	}
-	for _, target := range []string{"/api/restart", "/api/update/install", "/api/%72estart", "/api/update/%69nstall"} {
-		if do("POST", target, "same-origin", origin, credential).Code != 403 {
+	for _, target := range []string{"/api/restart", "/api/update/install", "/api/%72estart", "/api/update/%69nstall",
+		"/api/update/check", "/api/update/notes", "/api/settings/update-skip", "/api/settings/update-hook", "/api/settings/update-mirror"} {
+		w := do("POST", target, "same-origin", origin, credential)
+		if w.Code != 403 || !strings.Contains(w.Body.String(), "扩展管理") {
 			t.Fatal(target)
 		}
+	}
+	if do("GET", "/api/update/notes", "same-origin", "", credential).Code != 403 ||
+		do("POST", "/api/update/using", "same-origin", origin, credential).Code != 204 {
+		t.Fatal("update endpoints")
 	}
 	s.revoke()
 	if write("same-origin", origin, credential) != 403 || calls.Load() != 2 {
