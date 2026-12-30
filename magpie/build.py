@@ -12,9 +12,11 @@ import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-REV = "3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143"
+REV = "885ede2bd4aec87f7617dffe77d29a94d7526879"
 UPSTREAM = "https://github.com/yetone/magpie.git"
-VERSION = json.loads((HERE / "plugin.json").read_bytes())["version"]
+UPSTREAM_VERSION = "v0.1.8072"
+ADAPTER_REVISION = "r1"
+PACKAGES = ("cli", "gateway", "gui", "provider")
 
 
 def digest(path):
@@ -51,6 +53,12 @@ def main():
     parser.add_argument("--mirror", type=Path, help="local upstream Git repository")
     parser.add_argument("--test", action="store_true", help="run the adapter tests first")
     args = parser.parse_args()
+    package_version = json.loads((HERE / "plugin.json").read_bytes())["version"]
+    notice = (HERE / "NOTICE").read_text()
+    if (f"tag {UPSTREAM_VERSION} (commit {REV})" not in notice or
+            f"cchouse {package_version} (adapter revision {ADAPTER_REVISION})" not in notice):
+        raise SystemExit("NOTICE must match the manifest, upstream pin and adapter revision")
+    print(f"Magpie {UPSTREAM_VERSION} ({REV}), adapter {ADAPTER_REVISION}, package {package_version}", flush=True)
     env = dict(os.environ, GOENV="off", GOFLAGS="", GOWORK="off", GOTOOLCHAIN="local",
                GOMAXPROCS="2")
     version = subprocess.check_output(["go", "env", "GOVERSION"], env=env, text=True)
@@ -71,8 +79,8 @@ def main():
         run("git", "checkout", "-q", "--detach", "FETCH_HEAD")
         if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src).strip() != REV.encode():
             raise SystemExit("unexpected upstream revision")
-        run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch", HERE / "deps.patch")
-        for package_name in ("cli", "gateway", "provider"):
+        run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch")
+        for package_name in PACKAGES:
             for file in sorted((HERE / package_name).glob("*.go")):
                 with (src / "internal" / package_name / file.name).open("xb") as dest:
                     dest.write(file.read_bytes())
@@ -84,18 +92,18 @@ def main():
             # upstream gateway has thousands of unrelated test sources.
             tests = Path(temp) / "tests.json"
             tests.write_text(json.dumps({"Replace": {
-                str(file): "" for name in ("cli", "gateway", "provider")
+                str(file): "" for name in PACKAGES
                 for file in (src / "internal" / name).glob("*_test.go")
                 if not (HERE / name / file.name).exists()
             }}))
             env["CGO_ENABLED"] = "0"
             run("go", "test", "-p", "2", "-count=1", "-mod=readonly", "-trimpath",
                 "-overlay", tests,
-                "-tags=nogui,grpcnotrace", "-run=^TestCCH", "./internal/cli", "./internal/gateway", "./internal/provider")
+                "-tags=nogui,grpcnotrace", "-run=^TestCCH", *(f"./internal/{name}" for name in PACKAGES))
         binary = Path(temp) / "magpie"
         env.update(CGO_ENABLED="0", GOOS="linux", GOARCH="arm64", GOARM64="v8.0")
         run("go", "build", "-p", "2", "-mod=readonly", "-buildvcs=false", "-trimpath",
-            "-tags=nogui,grpcnotrace", f"-ldflags=-s -w -X main.version=v{VERSION}",
+            "-tags=nogui,grpcnotrace", f"-ldflags=-s -w -X main.version={UPSTREAM_VERSION}",
             "-o", binary, ".")
         run("go", "mod", "verify")
         package(src, binary, args.output)

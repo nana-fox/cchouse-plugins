@@ -1,8 +1,11 @@
+diff --git a/internal/cli/main.go b/internal/cli/main.go
+index fdd878b2..709221b1 100644
 --- a/internal/cli/main.go
 +++ b/internal/cli/main.go
-@@ -247,4 +247,12 @@
+@@ -286,6 +286,14 @@ var (
+ // Main runs magpie with os.Args, at the version the build was stamped with.
  func Main(v string) {
- 	version = v
+ 	version, catalog.Build = v, v
 +	if len(os.Args) > 1 && os.Args[1] == "cch-plugin" {
 +		gateway.Version = v
 +		if err := runCCHPlugin(os.Args[2:]); err != nil {
@@ -11,15 +14,17 @@
 +		}
 +		return
 +	}
+ 	log.SetOutput(applog.Stderr())
  	// before anything looks a name up: on Android, Go's resolver finds no
  	// resolv.conf and asks this machine's port 53, where nothing answers
+diff --git a/internal/gateway/claude_subscription.go b/internal/gateway/claude_subscription.go
+index f924267d..4b66f354 100644
 --- a/internal/gateway/claude_subscription.go
 +++ b/internal/gateway/claude_subscription.go
-@@ -8604,6 +8604,13 @@
+@@ -9669,6 +9669,13 @@ func (s *Server) serveSubscriptionAs(w http.ResponseWriter, r *http.Request, fro
  		req.Tools = append(slices.Clone(req.Tools), advisorToolDef())
  	}
--
-+
+
 +	// Check all tools, including synthesized ones, before reusing or starting
 +	// a run. Only console mode has a listener for the tool callback.
 +	if name == "Claude Code" && os.Getenv("CCH_PLUGIN_SOCKET") != "" && os.Getenv("CCH_CONSOLE") != "1" && len(req.Tools) != 0 {
@@ -30,18 +35,69 @@
  	// Register before claiming a run or sending this turn. A replacement
  	// can arrive as soon as the client disconnects, even during start.
  	var checkpoint *cancelTurn
+diff --git a/internal/gui/update.go b/internal/gui/update.go
+index 7ec0bf73..befe165d 100644
+--- a/internal/gui/update.go
++++ b/internal/gui/update.go
+@@ -662,6 +662,9 @@ func (u *updater) refreshLatest(s settings.Settings) {
+ // already downloaded checks too: a newer one out since takes its place
+ // when it gives way (givesWay).
+ func (u *updater) begin() bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+ 	defer u.mu.Unlock()
+ 	if u.state == "checking" || u.state == "downloading" {
+@@ -679,6 +682,9 @@ func (u *updater) begin() bool {
+ var checkWait = 10 * time.Minute
+
+ func (u *updater) run() {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return
++	}
+ 	ctx := context.Background()
+ 	cctx, cancel := context.WithTimeout(ctx, checkWait)
+ 	defer cancel()
+@@ -909,6 +915,9 @@ func (u *updater) run() {
+ // and a folder that needs one waits for the next restart. A failure keeps
+ // the staged version, so the restart can be tried again.
+ func (u *updater) install(ask bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+ 	defer u.mu.Unlock()
+ 	if u.replaced() {
+@@ -1419,6 +1428,9 @@ func restartInto(web, window bool, view string, bySelf bool) bool {
+ // restartAs is restartInto with the window, by itself, asked for
+ // minimised (bySelfWindow).
+ func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	if pending.Load() != nil {
+ 		return false // a handover under way restarts already
+ 	}
+diff --git a/internal/gui/web.go b/internal/gui/web.go
+index 815f1b08..0ccad015 100644
 --- a/internal/gui/web.go
 +++ b/internal/gui/web.go
-@@ -94,2 +94,6 @@
+@@ -93,6 +93,10 @@ const webRunKey = "MAGPIE_WEB_RUNKEY"
+ // LazyCat box, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in
+ // without it, signed in to the box (webBoxSignIn).
  func StartWeb(addr, version string) (*Web, error) {
 +	return StartWithGateway(addr, version, nil)
 +}
 +
 +func StartWithGateway(addr, version string, gw *gateway.Server) (*Web, error) {
  	Version = version
-@@ -143,2 +147,15 @@
+ 	key, fixed, err := webKey()
+ 	if err != nil {
+@@ -143,6 +147,19 @@ func StartWeb(addr, version string) (*Web, error) {
+ 	if box != nil {
  		w.BoxLink = gateway.LazyCatURL() + "/"
-+	}
+ 	}
 +	if gw != nil {
 +		if err := os.Setenv("MAGPIE_ADDR", w.Addr); err != nil {
 +			ln.Close()
@@ -54,24 +110,7 @@
 +		}
 +		go w.srv.Serve(ln)
 +		return w, nil
- 	}
---- a/internal/gui/update.go
-+++ b/internal/gui/update.go
-@@ -616,2 +616,5 @@
- func (u *updater) run() {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return
 +	}
- 	ctx := context.Background()
-@@ -806,2 +809,5 @@
- func (u *updater) install(ask bool) bool {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return false
-+	}
- 	u.mu.Lock()
-@@ -1287,2 +1293,5 @@
- func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
-+	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+		return false
-+	}
- 	if pending.Load() != nil {
+ 	rotateWallpaperDir()
+ 	w.srv = &http.Server{
+ 		Handler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),

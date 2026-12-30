@@ -188,7 +188,7 @@ func (d *CCHDirectory) discover(ctx context.Context, own ownFile, force bool) ([
 	if err != nil {
 		return nil, false
 	}
-	if settings.AccountDiscoveryOffIn(prefs) {
+	if settings.AccountDiscoveryOffIn(&prefs) {
 		return nil, complete
 	}
 	skip := func(id string) bool {
@@ -242,7 +242,7 @@ func (d *CCHDirectory) discover(ctx context.Context, own ownFile, force bool) ([
 			}
 		}
 	}
-	if !skip("claude") && ctx.Err() == nil {
+	if !skip("claude") && !own.picks["claude"].Isolated && ctx.Err() == nil {
 		v, state := d.status(ctx, force)
 		if state == cchUnknown {
 			complete = false

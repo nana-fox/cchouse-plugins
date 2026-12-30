@@ -384,3 +384,140 @@ func TestCCHStoreRequiresConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCCHClaudeIsolated(t *testing.T) {
+	d := isolateCCH(t)
+	putCCH(t, claudeCredentialsPath(), `{"claudeAiOauth":{"accessToken":"fake"}}`)
+	calls := 0
+	d.ask = func(context.Context) cchStatus {
+		calls++
+		return cchStatus{known: true, in: true, user: "fixture"}
+	}
+	readCCH(t, d, true, true, 1)
+	putCCH(t, Path(), `{"providers":[{"id":"claude","isolated":true}]}`)
+	readCCH(t, d, true, true, 0)
+	if _, _, out := d.identity(); !out || calls != 1 {
+		t.Fatal("isolated account must not probe or reuse the previous CLI identity")
+	}
+	// A damaged CLI file would make the snapshot incomplete if it were read.
+	putCCH(t, claudeCredentialsPath(), "{")
+	readCCH(t, d, true, true, 0)
+	putCCH(t, Path(), `{"providers":[]}`)
+	readCCH(t, d, true, false, 0)
+	putCCH(t, claudeCredentialsPath(), `{"claudeAiOauth":{"accessToken":"fake"}}`)
+	d.ask = func(context.Context) cchStatus {
+		putCCH(t, Path(), `{"providers":[{"id":"claude","isolated":true}]}`)
+		return cchStatus{known: true, in: true, user: "late"}
+	}
+	if v, state := d.status(context.Background(), true); v.in || state != cchUnknown {
+		t.Fatal("published CLI status after isolation was enabled")
+	}
+	readCCH(t, d, true, true, 0)
+}
+
+func TestCCHProviderTimer(t *testing.T) {
+	d := isolateCCH(t)
+	const config = `{"providers":[{"id":"fixture","chat":"http://localhost","off":true,"offUntil":"2000-01-01T00:00:00Z"}]}`
+	putCCH(t, Path(), config)
+	s := readCCH(t, d, true, true, 1)
+	if !s.Providers[0].Enabled {
+		t.Fatal("expired timer should match the gateway's provider list")
+	}
+	if b, err := os.ReadFile(Path()); err != nil || string(b) != config {
+		t.Fatal("recheck rewrote the timed provider")
+	}
+}
+
+func TestCCHClaudeRefusalWritesRequireConsole(t *testing.T) {
+	d := isolateCCH(t)
+	save, keychain := cchActive, claudeKeychain
+	cchActive, claudeKeychain = d, false
+	defer func() { cchActive, claudeKeychain = save, keychain }()
+	const auth = `{"claudeAiOauth":{"accessToken":"fixture","refreshToken":"fixture-refresh"}}`
+	putCCH(t, claudeCredentialsPath(), auth)
+	l := savedLogin{Agent: "claude", User: "fixture", Held: true, Auth: json.RawMessage(auth)}
+	version := claudeLoginVersion(l)
+	if !doubtClaudeLogin(&l, version, time.Now().Add(-24*time.Hour)) || !claudeRetryDue(l, time.Now()) {
+		t.Fatal("fixture must be due for retry")
+	}
+	raw, err := json.Marshal([]savedLogin{l})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putCCH(t, loginsPath(), string(raw))
+	check := func() savedLogin {
+		t.Helper()
+		ls, err := readLoginsFile()
+		if err != nil || len(ls) != 1 {
+			t.Fatal("unreadable fixture")
+		}
+		return ls[0]
+	}
+	t.Setenv("CCH_CONSOLE", "")
+	if claudeOwnRefused(l.User) == "" {
+		t.Fatal("read-only mode claimed a retry")
+	}
+	NoteClaudeSignInWorked(l.User, version, false)
+	if b, err := os.ReadFile(loginsPath()); err != nil || string(b) != string(raw) {
+		t.Fatal("read-only mode rewrote the saved refusal")
+	}
+	t.Setenv("CCH_CONSOLE", "1")
+	if claudeOwnRefused(l.User) != "" || check().Retries != 1 {
+		t.Fatal("console did not claim a retry")
+	}
+	NoteClaudeSignInWorked(l.User, version, false)
+	if check().Lapsed != "" {
+		t.Fatal("console did not clear refusal")
+	}
+	t.Setenv("CCH_CONSOLE", "")
+	NoteClaudeSignInFailure(l.User, version, claudeAuthLapse)
+	if check().Lapsed != "" {
+		t.Fatal("read-only mode saved a refusal")
+	}
+	t.Setenv("CCH_CONSOLE", "1")
+	NoteClaudeSignInFailure(l.User, version, claudeAuthLapse)
+	if check().Lapsed == "" {
+		t.Fatal("console did not save a refusal")
+	}
+}
+
+func TestCCHReadOnlyLoginMetadata(t *testing.T) {
+	d := isolateCCH(t)
+	save := cchActive
+	cchActive = d
+	defer func() { cchActive = save }()
+	const saved = `[{"agent":"plugin:fixture","user":"fixture","home":"first"}]`
+	const legacy = `{"uid":"fixture","token":"fake","machine_id":"fixture"}`
+	path := filepath.Join(filepath.Dir(Path()), "qoder.json")
+	putCCH(t, path, legacy)
+	putCCH(t, loginsPath(), saved)
+	change := func() {
+		keepPluginPlan(plugin.Provider{ID: "fixture"}, "first", "paid")
+		notePluginLapseOf("plugin:fixture", "first", 401, toldNow, func(string) string { return "expired" })
+		if err := migrateQoder(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CCH_CONSOLE", "")
+	change()
+	for name, want := range map[string]string{path: legacy, loginsPath(): saved} {
+		if b, err := os.ReadFile(name); err != nil || string(b) != want {
+			t.Fatal("read-only mode changed login metadata")
+		}
+	}
+	t.Setenv("CCH_CONSOLE", "1")
+	change()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("console did not migrate legacy file")
+	}
+	ls, err := readLoginsFile()
+	if err != nil || len(ls) != 2 {
+		t.Fatal("console did not retain both logins")
+	}
+	for _, l := range ls {
+		if l.Agent == "plugin:fixture" && l.Plan == "paid" && l.Lapsed == "expired" {
+			return
+		}
+	}
+	t.Fatal("console did not keep plugin status")
+}

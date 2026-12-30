@@ -36,6 +36,11 @@ type cchIdentity struct {
 
 // A file's metadata can survive an account switch. Keep only a digest.
 func cchCredential() (cchVersion, cchState) {
+	// Check before both reads of a probe, including one that was already
+	// running when the provider was isolated.
+	if ClaudeIsolated() {
+		return cchVersion{}, cchAbsent
+	}
 	b, err := cchReadFile(claudeCredentialsPath(), false)
 	if os.IsNotExist(err) {
 		return cchVersion{}, cchAbsent

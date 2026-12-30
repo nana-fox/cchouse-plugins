@@ -1,16 +1,19 @@
 diff --git a/internal/provider/account.go b/internal/provider/account.go
-index 2b5a942..b5986e6 100644
+index 09ad1070..fd115224 100644
 --- a/internal/provider/account.go
 +++ b/internal/provider/account.go
-@@ -883,4 +883,7 @@ func keychainText(out []byte) ([]byte, bool) {
- 
- func claudeCredential() (claudeCredentials, claudeCredentialLocation, bool) {
+@@ -995,6 +995,9 @@ func claudeCredential() (claudeCredentials, claudeCredentialLocation, bool) {
+ 	if settings.AccountDiscoveryOff() || ClaudeIsolated() {
+ 		return claudeCredentials{}, claudeCredentialLocation{}, false
+ 	}
 +	if cchActive != nil {
 +		return readClaudeCredential()
 +	}
- 	if settings.AccountDiscoveryOff() {
- 		return claudeCredentials{}, claudeCredentialLocation{}, false
-@@ -999,4 +1002,7 @@ func ClaudeExecutableForTest(find func() string) (restore func()) {
+ 	claudeCacheMu.Lock()
+ 	defer claudeCacheMu.Unlock()
+ 	ttl := claudeCacheTTL
+@@ -1129,6 +1132,9 @@ func ClaudeExecutableForTest(find func() string) (restore func()) {
+ // still lying around (a keychain item logout left behind), so a signed-out
  // account stops showing up as a provider.
  func claudeIdentity() (user, plan string, signedOut bool) {
 +	if cchActive != nil {
@@ -18,23 +21,81 @@ index 2b5a942..b5986e6 100644
 +	}
  	// switched off or removed, Claude Code isn't asked: what it said last
  	// is served (leftAlone)
+ 	quiet := leftAlone("claude")
+diff --git a/internal/provider/claude_auth.go b/internal/provider/claude_auth.go
+index 8da7eaeb..953731cb 100644
+--- a/internal/provider/claude_auth.go
++++ b/internal/provider/claude_auth.go
+@@ -275,7 +275,7 @@ func claudeDirHoldsSignIn(l savedLogin, live claudeCredentials, liveOK bool) boo
+ // tried again (doubtClaudeLogin). The run's own error stays in the
+ // request's trace.
+ func NoteClaudeSignInFailure(user, version, message string) {
+-	if !ClaudeSignInRequired(message) {
++	if cchReadOnly() || !ClaudeSignInRequired(message) {
+ 		return
+ 	}
+ 	live, _, liveOK := claudeCredential()
+@@ -328,7 +328,7 @@ func claudeRefusalNext(l savedLogin, doubted bool) string {
+ // Code's own sign-in, which says nothing of user once Claude Code was
+ // moved off it.
+ func NoteClaudeSignInWorked(user, version string, own bool) {
+-	if version == "" || !claudeDoubtOf(user, version) {
++	if cchReadOnly() || version == "" || !claudeDoubtOf(user, version) {
+ 		return
+ 	}
+ 	if own && ClaudeCodeMovedOff(user) {
+@@ -379,7 +379,7 @@ func claudeOwnRefused(user string) string {
+ 	if i < 0 {
+ 		return ""
+ 	}
+-	if !claudeRetryDue(ls[i], time.Now()) {
++	if cchReadOnly() || !claudeRetryDue(ls[i], time.Now()) {
+ 		return ls[i].Lapsed
+ 	}
+ 	loginsMu.Lock()
 diff --git a/internal/provider/claude_dirs.go b/internal/provider/claude_dirs.go
-index 2a42abd..a51833a 100644
+index a2c682c8..80a481a8 100644
 --- a/internal/provider/claude_dirs.go
 +++ b/internal/provider/claude_dirs.go
-@@ -785,4 +785,7 @@ func claudeStandInAccount() (Provider, bool) {
- 	loginsMu.Unlock()
+@@ -379,7 +379,7 @@ func claudeSavedDirNow(user string) (string, error) {
+ 		return "", err
+ 	}
+ 	why, now := claudeSignedOut(ls[i]), time.Now()
+-	if why != "" && !claudeRetryDue(ls[i], now) {
++	if why != "" && (cchReadOnly() || !claudeRetryDue(ls[i], now)) {
+ 		if changed {
+ 			if err := writeLogins(ls); err != nil {
+ 				return "", err
+@@ -944,6 +944,9 @@ func ClaudeAccountSignedOut(user string) bool {
+ func claudeStandInAccount() (Provider, bool) {
+ 	ls := sharedLogins()
  	user := claudeListed(ls)
 +	if cchActive != nil {
 +		user = cchStandIn(ls)
 +	}
  	if user == "" {
  		return Provider{}, false
+ 	}
+diff --git a/internal/provider/copilot_entitlement.go b/internal/provider/copilot_entitlement.go
+index e435ea2b..a035d010 100644
+--- a/internal/provider/copilot_entitlement.go
++++ b/internal/provider/copilot_entitlement.go
+@@ -55,6 +55,9 @@ func copilotTierOf(app copilotApp) string {
+ // Refresh only an existing account still using the credential queried. A
+ // delayed response must not update a replacement login or create an account.
+ func refreshCopilotEntitlement(app copilotApp, plan, sku string) {
++	if cchReadOnly() {
++		return
++	}
+ 	if plan == "" && sku == "" {
+ 		return
+ 	}
 diff --git a/internal/provider/logins.go b/internal/provider/logins.go
-index 94df98b..08258ed 100644
+index 375582b3..5c57968a 100644
 --- a/internal/provider/logins.go
 +++ b/internal/provider/logins.go
-@@ -1126,4 +1126,7 @@ func accountRemoved(agent string) bool {
+@@ -1247,6 +1247,9 @@ func accountRemoved(agent string) bool {
+ }
  
  func rememberLogins(force bool) {
 +	if cchActive != nil {
@@ -42,30 +103,69 @@ index 94df98b..08258ed 100644
 +	}
  	if settings.AccountDiscoveryOff() {
  		return
+ 	}
+diff --git a/internal/provider/logins_on.go b/internal/provider/logins_on.go
+index ec5ac81f..e5afad9f 100644
+--- a/internal/provider/logins_on.go
++++ b/internal/provider/logins_on.go
+@@ -596,7 +596,7 @@ func savedRefreshFailed(agent, user string, err error, sent ...json.RawMessage)
+ 			marked = true
+ 		}
+ 	}
+-	if marked {
++	if marked && !cchReadOnly() {
+ 		_ = writeLogins(ls)
+ 	}
+ 	return "", "", refreshRefused(msg)
 diff --git a/internal/provider/plugin_accounts.go b/internal/provider/plugin_accounts.go
-index c7da1e6..a7b287b 100644
+index f17ceb05..5e95d1c6 100644
 --- a/internal/provider/plugin_accounts.go
 +++ b/internal/provider/plugin_accounts.go
-@@ -277,5 +277,5 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
+@@ -291,7 +291,7 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
+ 	// what nothing changes takes no lock: taken, it opens logins.json's
  	// lock file, across magpies, and /api/providers lists every plugin
  	// (a fifth of its CPU). A change is made from a read under it.
 -	if _, changed := settle(sharedLogins()); changed {
 +	if _, changed := settle(sharedLogins()); changed && cchActive == nil {
  		pluginLoginLocks.Add(1)
  		loginsMu.Lock()
+ 		if ls, changed := settle(sharedLogins()); changed {
+@@ -427,6 +427,9 @@ func pluginAlsoOn(pp plugin.Provider, withOff bool) []Provider {
+ // for the accounts list to show it as a built-in's. One that differs from
+ // the last is told (OnPlan).
+ func keepPluginPlan(pp plugin.Provider, key, plan string) {
++	if cchReadOnly() {
++		return
++	}
+ 	if plan == "" {
+ 		return
+ 	}
+@@ -571,6 +574,9 @@ func notePluginLapseSince(pp plugin.Provider, key string, status int, began uint
+ // notePluginLapseOf is notePluginLapseSince by the account's agent, so a
+ // mark can be cleared without the plugin's provider at hand.
+ func notePluginLapseOf(agent, key string, status int, began uint64, text func(user string) string) {
++	if cchReadOnly() {
++		return
++	}
+ 	if status != http.StatusUnauthorized {
+ 		if status < 200 || status > 299 {
+ 			return
 diff --git a/internal/provider/provider.go b/internal/provider/provider.go
-index 7e2c5ff..de232d6 100644
+index 799e70a9..83318f67 100644
 --- a/internal/provider/provider.go
 +++ b/internal/provider/provider.go
-@@ -1104,4 +1104,7 @@ func Routings() ([]string, error) {
+@@ -1371,6 +1371,9 @@ func Routings() ([]string, error) {
+ // that a read at that moment sees the old catalog or the new one, never a
  // file cut short.
  func store(f file) error {
-+	if cchActive != nil && os.Getenv("CCH_CONSOLE") != "1" {
++	if cchReadOnly() {
 +		return errors.New("read-only extension")
 +	}
  	p := Path()
  	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-@@ -1289,5 +1292,8 @@ func allProviders() []Provider {
+ 		return err
+@@ -1594,7 +1597,10 @@ var AllBuiltAt atomic.Int64
+ func allProviders() []Provider {
  	AllBuilt.Add(1)
  	AllBuiltAt.Store(time.Now().UnixNano())
 -	own := ownStored()
@@ -75,18 +175,35 @@ index 7e2c5ff..de232d6 100644
 +func assembleProviders(own ownFile, accounts []Provider) []Provider {
  	// the kept list is every build's: a list of this build's own, which
  	// the accounts are added to and ordered
-@@ -1298,5 +1304,5 @@ func allProviders() []Provider {
+ 	out, picks := slices.Clone(own.own), own.picks
+@@ -1604,7 +1610,7 @@ func allProviders() []Provider {
  		wakeKeysDue(out, offClock())
  	}
+ 	keyed := len(out)
 -	for _, a := range Accounts() {
 +	for _, a := range accounts {
  		if _, taken := find(out, a.ID); taken || picks[a.ID].Hidden {
  			continue
+ 		}
+diff --git a/internal/provider/qoder.go b/internal/provider/qoder.go
+index 597dce60..171f354a 100644
+--- a/internal/provider/qoder.go
++++ b/internal/provider/qoder.go
+@@ -49,7 +49,7 @@ func qoderSaved(l savedLogin) (qoder.Credential, bool) {
+ // With nothing to move it takes no lock, so listing accounts doesn't wait
+ // behind a refresh.
+ func migrateQoder() error {
+-	if settings.AccountDiscoveryOff() {
++	if cchReadOnly() || settings.AccountDiscoveryOff() {
+ 		return nil
+ 	}
+ 	path := filepath.Join(filepath.Dir(Path()), "qoder.json")
 diff --git a/internal/provider/side_logins.go b/internal/provider/side_logins.go
-index 44619cc..bef9a34 100644
+index 44619ccc..bef9a343 100644
 --- a/internal/provider/side_logins.go
 +++ b/internal/provider/side_logins.go
-@@ -39,5 +39,7 @@ func sideLogins(agent, ownUser string, usable func(savedLogin) bool) []sideLogin
+@@ -38,7 +38,9 @@ func sideLogins(agent, ownUser string, usable func(savedLogin) bool) []sideLogin
+ 	// dozen agents' accounts, each a lock). logins.json is only ever
  	// replaced whole (writePrivate), so the read is one write's file.
  	ls := sharedLogins() // only looked at: a change reads its own copy
 -	if _, change := keepSideLogins(ls, agent, ownUser, true); change {
@@ -95,14 +212,18 @@ index 44619cc..bef9a34 100644
 +	} else if _, change := keepSideLogins(ls, agent, ownUser, true); change {
  		loginsMu.Lock()
  		ls, _ = keepSideLogins(readLogins(), agent, ownUser, false)
-@@ -90,5 +92,5 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 		loginsMu.Unlock()
+@@ -89,7 +91,7 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 						changed = true
  					}
  				}
 -				if changed || renamed {
 +				if (changed || renamed) && cchActive == nil {
  					_ = writeLogins(ls)
  				}
-@@ -102,10 +104,12 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 			}
+@@ -101,12 +103,14 @@ func keepSideLogins(ls []savedLogin, agent, ownUser string, look bool) ([]savedL
+ 				return ls, true
  			}
  			ls = append(ls, savedLogin{Agent: agent, User: ownUser, Seen: time.Now().UTC().Truncate(time.Second)})
 -			_ = writeLogins(ls)
@@ -117,3 +238,4 @@ index 44619cc..bef9a34 100644
 +	if cchActive == nil && agent == "copilot" && renameDue() && slices.ContainsFunc(ls, func(l savedLogin) bool { return l.was != "" }) {
  		if look {
  			return ls, true
+ 		}

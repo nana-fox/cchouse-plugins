@@ -13,8 +13,14 @@ import (
 	"unicode/utf8"
 )
 
-// There are no configuration writers in extension mode. Serialize recovery
-// with the initial read; never let a broken main file look like first use.
+// A legacy instance may recover its private files and keep refreshed tokens,
+// but must not edit the catalog or persist Claude refusal and retry decisions.
+func cchReadOnly() bool {
+	return cchActive != nil && os.Getenv("CCH_CONSOLE") != "1"
+}
+
+// Serialize recovery with the initial read. Never let a broken main file
+// look like first use.
 var cchStorage sync.Mutex
 var errCCHStorage = errors.New("storage")
 
