@@ -30,3 +30,65 @@
  	// Register before claiming a run or sending this turn. A replacement
  	// can arrive as soon as the client disconnects, even during start.
  	var checkpoint *cancelTurn
+--- a/internal/gui/web.go
++++ b/internal/gui/web.go
+@@ -92,6 +92,10 @@
+ // LazyCat box, MAGPIE_WEB_SIGN_IN=lazycat lets the box's administrators in
+ // without it, signed in to the box (webBoxSignIn).
+ func StartWeb(addr, version string) (*Web, error) {
++	return StartWithGateway(addr, version, nil)
++}
++
++func StartWithGateway(addr, version string, gw *gateway.Server) (*Web, error) {
+ 	Version = version
+ 	key, fixed, err := webKey()
+ 	if err != nil {
+@@ -141,6 +145,16 @@
+ 	w.Link = scheme + "://" + net.JoinHostPort(host, port) + "/?k=" + url.QueryEscape(key)
+ 	if box != nil {
+ 		w.BoxLink = gateway.LazyCatURL() + "/"
++	}
++	if gw != nil {
++		// Serve only the signed-in page on this port. Keep inference on the Unix socket.
++		page := Handler(webHost{quit}, gw)
++		w.srv = &http.Server{
++			Handler:           webHandler(port, key, where, box, page),
++			ReadHeaderTimeout: 30 * time.Second,
++		}
++		go w.srv.Serve(ln)
++		return w, nil
+ 	}
+ 	w.srv = &http.Server{
+ 		Handler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),
+--- a/internal/gui/update.go
++++ b/internal/gui/update.go
+@@ -614,6 +614,9 @@
+ var checkWait = 10 * time.Minute
+
+ func (u *updater) run() {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return
++	}
+ 	ctx := context.Background()
+ 	cctx, cancel := context.WithTimeout(ctx, checkWait)
+ 	defer cancel()
+@@ -804,6 +807,9 @@
+ // and a folder that needs one waits for the next restart. A failure keeps
+ // the staged version, so the restart can be tried again.
+ func (u *updater) install(ask bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	u.mu.Lock()
+ 	defer u.mu.Unlock()
+ 	if u.replaced() {
+@@ -1285,6 +1291,9 @@
+ // restartAs is restartInto with the window, by itself, asked for
+ // minimised (bySelfWindow).
+ func restartAs(web, window bool, view string, bySelf, minimised bool) bool {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return false
++	}
+ 	if pending.Load() != nil {
+ 		return false // a handover under way restarts already
+ 	}

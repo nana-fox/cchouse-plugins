@@ -57,15 +57,7 @@ diff --git a/internal/provider/provider.go b/internal/provider/provider.go
 index 7e2c5ff..de232d6 100644
 --- a/internal/provider/provider.go
 +++ b/internal/provider/provider.go
-@@ -1104,4 +1104,7 @@ func Routings() ([]string, error) {
- // file cut short.
- func store(f file) error {
-+	if cchActive != nil {
-+		return errors.New("read-only extension")
-+	}
- 	p := Path()
- 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-@@ -1289,5 +1292,8 @@ func allProviders() []Provider {
+@@ -1289,5 +1289,8 @@ func allProviders() []Provider {
  	AllBuilt.Add(1)
  	AllBuiltAt.Store(time.Now().UnixNano())
 -	own := ownStored()
@@ -75,7 +67,7 @@ index 7e2c5ff..de232d6 100644
 +func assembleProviders(own ownFile, accounts []Provider) []Provider {
  	// the kept list is every build's: a list of this build's own, which
  	// the accounts are added to and ordered
-@@ -1298,5 +1304,5 @@ func allProviders() []Provider {
+@@ -1298,5 +1301,5 @@ func allProviders() []Provider {
  		wakeKeysDue(out, offClock())
  	}
 -	for _, a := range Accounts() {

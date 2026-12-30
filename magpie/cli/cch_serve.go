@@ -5,10 +5,15 @@ import (
 	"os"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/gui"
 	"github.com/yetone/magpie/internal/provider"
 )
 
 func runCCHPlugin(args []string) error {
+	console := len(args) == 2 && args[1] == "--cch-console"
+	if console {
+		args = args[:1]
+	}
 	manage := len(args) == 1 && args[0] == "--cch-manage-v1"
 	if manage {
 		args = nil
@@ -34,12 +39,28 @@ func runCCHPlugin(args []string) error {
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
+	directory := provider.StartCCHDirectory()
+	gw := gateway.New()
+	var page *gui.Web
+	if console && channel != nil && os.Getenv("CCH_CONSOLE") == "1" {
+		page, err = gui.StartWithGateway("127.0.0.1:0", gateway.Version, gw)
+		if err != nil {
+			return err
+		}
+	}
 	if err := cchSealListeners(); err != nil {
 		return err
 	}
-	directory := provider.StartCCHDirectory()
 	if channel != nil {
-		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) })
+		go cchManage(channel, func(action string) (any, string) {
+			if action == "console" {
+				if page == nil {
+					return nil, "unavailable"
+				}
+				return page.Link, ""
+			}
+			return directory.Snapshot(action == "recheck")
+		})
 	}
-	return cchServer(gateway.New().Handler()).Serve(l)
+	return cchServer(gw.Handler()).Serve(l)
 }

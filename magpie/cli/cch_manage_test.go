@@ -37,8 +37,8 @@ func TestCCHFrame(t *testing.T) {
 		}
 	}
 	for i, frame := range []string{firstCheck, secondRead} {
-		_, force, ok := cchRequest([]byte(frame), uint64(i))
-		if !ok || force != (i == 0) {
+		_, action, ok := cchRequest([]byte(frame), uint64(i))
+		if !ok || (action == "recheck") != (i == 0) {
 			t.Fatal("valid request rejected")
 		}
 	}
@@ -47,8 +47,8 @@ func TestCCHFrame(t *testing.T) {
 func TestCCHStreamFrames(t *testing.T) {
 	for _, bad := range []string{firstCheck + "\n", "{\n", strings.Repeat(" ", 16384), "{", ""} {
 		a, b := net.Pipe()
-		go cchManage(a, func(force bool) (any, string) {
-			if !force {
+		go cchManage(a, func(action string) (any, string) {
+			if action != "recheck" {
 				return nil, "storage"
 			}
 			return json.RawMessage(`{"revision":"0123456789abcdef0123456789abcdef","models":"unknown","complete":true,"total":1,"providers":[{"id":"fedcba9876543210fedcba9876543210","name":"Claude Code","source":"discovered","kind":"subscription","model_count":null,"enabled":true}]}`), ""
