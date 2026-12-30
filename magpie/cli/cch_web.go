@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -59,6 +60,17 @@ func (s *webSession) revoke() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ticket, s.cookie = "", ""
+}
+
+// Recheck at the actual write, including a request which entered the
+// handler before another opening retired this session.
+func (s *webSession) commit(write func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cookie == "" {
+		return errors.New("console closed")
+	}
+	return write()
 }
 
 const webCookie = "cch_console"

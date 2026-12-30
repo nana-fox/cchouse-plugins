@@ -242,3 +242,26 @@ func TestCCHWebSeparateEnvironments(t *testing.T) {
 		t.Fatal("incorrect revocation scope")
 	}
 }
+
+func TestCCHWebWriteRequiresLiveSession(t *testing.T) {
+	commits := 0
+	write := func() error { commits++; return nil }
+	host := strings.Repeat("a", 32) + ".localhost:49152"
+	ticket := strings.Repeat("f", 64)
+	s := newWebSession(host, ticket, http.NotFoundHandler())
+	if s.commit(write) == nil {
+		t.Fatal("unexchanged ticket authorized a write")
+	}
+	r := httptest.NewRequest("GET", "/?ticket="+ticket, nil)
+	r.Host = host
+	r.Header.Set("Sec-Fetch-Site", "none")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 303 || s.commit(write) != nil {
+		t.Fatal("authorized edit could not commit")
+	}
+	s.revoke()
+	if s.commit(write) == nil || commits != 1 {
+		t.Fatal("retired session could commit")
+	}
+}

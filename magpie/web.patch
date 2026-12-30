@@ -1,0 +1,155 @@
+--- a/internal/provider/provider.go
++++ b/internal/provider/provider.go
+@@ -1106,6 +1106,10 @@
+ 	if cchActive != nil {
+ 		return errors.New("read-only extension")
+ 	}
++	return storeFile(f)
++}
++
++func storeFile(f file) error {
+ 	p := Path()
+ 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+ 		return err
+@@ -1623,6 +1627,10 @@
+ func SavePicks(p Provider) error { return save(p, true) }
+ 
+ func save(p Provider, picked bool) error {
++	return (CCHEditor{}).save(p, picked)
++}
++
++func (e CCHEditor) save(p Provider, picked bool) error {
+ 	// a key given a Vertex AI provider is refused here, before normalize
+ 	// drops it: it would never be sent
+ 	if p.IsVertex() && len(p.Keys) > 0 {
+@@ -1776,7 +1784,7 @@
+ 		giveID(f.Providers, -1, p.ID, time.Now())
+ 		f.Providers = append(f.Providers, p)
+ 	}
+-	if err := store(f); err != nil {
++	if err := e.store(f); err != nil {
+ 		return err
+ 	}
+ 	if p.ID == "claude" {
+@@ -2222,6 +2230,10 @@
+ // only hidden from magpie (its accounts and model picks kept, shown again
+ // from Hidden or by signing in); signing out is each account's Remove.
+ func Delete(id string) error {
++	return (CCHEditor{}).delete(id)
++}
++
++func (e CCHEditor) delete(id string) error {
+ 	f, err := read()
+ 	if err != nil {
+ 		return err
+@@ -2230,11 +2242,11 @@
+ 		for i := range f.Providers {
+ 			if f.Providers[i].ID == id {
+ 				f.Providers[i].Hidden = true
+-				return store(f)
++				return e.store(f)
+ 			}
+ 		}
+ 		f.Providers = append(f.Providers, Provider{ID: id, Hidden: true})
+-		return store(f)
++		return e.store(f)
+ 	}
+ 	keep := f.Providers[:0]
+ 	found := false
+@@ -2252,7 +2264,7 @@
+ 		return fmt.Errorf("no provider %q", id)
+ 	}
+ 	f.Providers = keep
+-	if err := store(f); err != nil {
++	if err := e.store(f); err != nil {
+ 		return err
+ 	}
+ 	// its StepFun, Qwen AI platform and Baidu Cloud console sign-ins go
+--- a/internal/provider/rename.go
++++ b/internal/provider/rename.go
+@@ -28,6 +28,10 @@
+ // own files are the agent package's to rewrite (agent.RenameProvider).
+ // A signed-in account keeps the id of its agent.
+ func Rename(from, to string) error {
++	return (CCHEditor{}).rename(from, to)
++}
++
++func (e CCHEditor) rename(from, to string) error {
+ 	from = strings.ToLower(strings.TrimSpace(from))
+ 	to = strings.ToLower(strings.TrimSpace(to))
+ 	if to == "" || to != Slug(to) {
+@@ -98,7 +102,7 @@
+ 	// the vendor's list last fetched goes with it
+ 	os.Rename(catalog.LivePath(from), catalog.LivePath(to))
+ 	os.Rename(catalog.LivePath(decisionsID(from)), catalog.LivePath(decisionsID(to)))
+-	if err := store(f); err != nil {
++	if err := e.store(f); err != nil {
+ 		return err
+ 	}
+ 	// so are its StepFun, Qwen AI platform and Baidu Cloud console
+--- a/internal/agent/rename.go
++++ b/internal/agent/rename.go
+@@ -12,6 +12,10 @@
+ // spelled the way the agent spells it, and what else in their configs names
+ // it (RenameRefs). It answers the agents it moved.
+ func RenameProvider(from, to string) ([]string, error) {
++	return CCHRenameProvider(from, to, provider.Rename)
++}
++
++func CCHRenameProvider(from, to string, rename func(string, string) error) ([]string, error) {
+ 	from = strings.ToLower(strings.TrimSpace(from))
+ 	to = strings.ToLower(strings.TrimSpace(to))
+ 	moved, err := renameRefs(func(ref string) (string, bool) {
+@@ -19,7 +23,7 @@
+ 			return to + "/" + rest, true
+ 		}
+ 		return "", false
+-	}, func() error { return provider.Rename(from, to) })
++	}, func() error { return rename(from, to) })
+ 	if err != nil {
+ 		return moved, err
+ 	}
+--- a/internal/gui/providers.go
++++ b/internal/gui/providers.go
+@@ -2254,7 +2254,7 @@
+ 		moved, err := agent.Reseat(func() error {
+ 			var first error
+ 			for _, id := range ids {
+-				if err := provider.Delete(id); err != nil {
++				if err := provider.CCHConsole(r.Context()).Delete(id); err != nil {
+ 					unremoved = append(unremoved, unremovedJSON{ID: id, Error: err.Error()})
+ 					first = cmp.Or(first, err)
+ 				}
+@@ -3353,12 +3353,12 @@
+ 				// the editor's picks are made from the list it shows: a
+ 				// model listed since, served beside the picks and unticked
+ 				// there, stays out (provider.SavePicks)
+-				if err := provider.SavePicks(in); err != nil {
++				if err := provider.CCHConsole(r.Context()).SavePicks(in); err != nil {
+ 					fail(rw, err)
+ 					return
+ 				}
+ 				if rename {
+-					if _, err := agent.RenameProvider(in.ID, to); err != nil {
++					if _, err := agent.CCHRenameProvider(in.ID, to, provider.CCHConsole(r.Context()).Rename); err != nil {
+ 						fail(rw, err)
+ 						return
+ 					}
+@@ -3653,7 +3653,7 @@
+ 			// are moved to another
+ 			var err error
+ 			if moved, err = agent.Reseat(func() error {
+-				return provider.SetOff(in.ID, r.PathValue("action") == "off")
++				return provider.CCHConsole(r.Context()).SetOff(in.ID, r.PathValue("action") == "off")
+ 			}); err != nil {
+ 				fail(rw, err)
+ 				return
+@@ -3753,7 +3753,7 @@
+ 			}
+ 		case "delete":
+ 			var err error
+-			if moved, err = agent.Reseat(func() error { return provider.Delete(in.ID) }); err != nil {
++			if moved, err = agent.Reseat(func() error { return provider.CCHConsole(r.Context()).Delete(in.ID) }); err != nil {
+ 				fail(rw, err)
+ 				return
+ 			}

@@ -72,6 +72,7 @@ def main():
         if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=src).strip() != REV.encode():
             raise SystemExit("unexpected upstream revision")
         run("git", "apply", "--whitespace=error", HERE / "entry.patch", HERE / "directory.patch")
+        run("git", "apply", "--whitespace=error", HERE / "web.patch")
         for package_name in ("cli", "gateway", "provider", "gui"):
             for file in sorted((HERE / package_name).glob("*.go")):
                 with (src / "internal" / package_name / file.name).open("xb") as dest:

@@ -47,12 +47,28 @@ func runCCHPlugin(args []string) error {
 	if err := cchSealListeners(); err != nil {
 		return err
 	}
+	directory := provider.StartCCHDirectory()
 	gw := gateway.New()
 	if view != nil {
 		gui.Version = gateway.Version
-		go serveWeb(view, cchRoot, func() http.Handler { return gui.CCHWeb(gw) })
+		go serveWeb(view, cchRoot, func() http.Handler {
+			page := gui.CCHWeb(gw)
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// This wrapper is reached only after webSession.authorize.
+				if r.Method == http.MethodPost {
+					session := r.Context().Value(sessionKey{}).(*webSession)
+					ctx := r.Context()
+					r = r.WithContext(provider.CCHWithConsole(ctx, func(save func() error) error {
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						return session.commit(save)
+					}))
+				}
+				page.ServeHTTP(w, r)
+			})
+		})
 	}
-	directory := provider.StartCCHDirectory()
 	if channel != nil {
 		go cchManage(channel, func(force bool) (any, string) { return directory.Snapshot(force) })
 	}
