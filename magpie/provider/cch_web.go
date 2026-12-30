@@ -28,10 +28,17 @@ func CCHConsole(ctx context.Context) CCHEditor {
 // Serialize read-modify-write operations, including a save concurrent with a
 // previous opening. Never materialize a discovered account as a manual source.
 func (e CCHEditor) edit(id string, change func() error) error {
+	if cchActive != nil && (id == "" || subscriptionID(strings.ToLower(strings.TrimSpace(id)))) {
+		return errors.New("read-only extension")
+	}
+	return e.modify(change)
+}
+
+func (e CCHEditor) modify(change func() error) error {
 	if cchActive == nil {
 		return change()
 	}
-	if e.commit == nil || id == "" || subscriptionID(strings.ToLower(strings.TrimSpace(id))) {
+	if e.commit == nil {
 		return errors.New("read-only extension")
 	}
 	cchEdit.Lock()
@@ -77,4 +84,20 @@ func (e CCHEditor) Rename(from, to string) error {
 		return errors.New("read-only extension")
 	}
 	return e.edit(from, func() error { return e.rename(from, to) })
+}
+
+// The upstream New form allocates an id (or a copy suffix) inside add.
+// Keep that allocation and its save under the same lock.
+func (e CCHEditor) Add(p Provider, from string) (string, error) {
+	var id string
+	err := e.modify(func() error {
+		var err error
+		if from == "" {
+			id, err = e.add(p, true)
+		} else {
+			id, err = e.addCopy(p, from)
+		}
+		return err
+	})
+	return id, err
 }

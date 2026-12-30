@@ -31,7 +31,54 @@
  		return err
  	}
  	if p.ID == "claude" {
-@@ -2222,6 +2230,10 @@
+@@ -1938,10 +1946,10 @@
+ // second key of a vendor, or one key for another workspace, is a provider of
+ // its own rather than one replacing the first. It answers the id saved.
+ func Add(p Provider) (string, error) {
+-	return add(p, true)
+-}
+-
+-func add(p Provider, once bool) (string, error) {
++	return (CCHEditor{}).add(p, true)
++}
++
++func (e CCHEditor) add(p Provider, once bool) (string, error) {
+ 	p.ID = strings.ToLower(strings.TrimSpace(p.ID))
+ 	if p.ID == "" {
+ 		p.ID = Slug(p.Name)
+@@ -1964,7 +1972,10 @@
+ 		}
+ 	}
+ 	p.ID, p.Name = freeID(p.ID), freeName(p.Name)
+-	if err := Save(p); err != nil {
++	if cchActive != nil && subscriptionID(p.ID) {
++		return "", errors.New("read-only extension")
++	}
++	if err := e.save(p, false); err != nil {
+ 		return p.ID, err
+ 	}
+ 	if p.Preset != "" {
+@@ -1992,6 +2003,10 @@
+ // asked for (another model list, another endpoint). A signed-in account is
+ // never copied: its sign-in is the agent's.
+ func AddCopy(p Provider, from string) (string, error) {
++	return (CCHEditor{}).addCopy(p, from)
++}
++
++func (e CCHEditor) addCopy(p Provider, from string) (string, error) {
+ 	src, err := Find(from)
+ 	if err != nil {
+ 		return "", err
+@@ -2064,7 +2079,7 @@
+ 	if p.KeysURL == "" {
+ 		p.KeysURL = src.KeysURL
+ 	}
+-	return add(p, false)
++	return e.add(p, false)
+ }
+ 
+ // hostID is an id for a provider from the host it is on: api.relay.com is
+@@ -2222,6 +2237,10 @@
  // only hidden from magpie (its accounts and model picks kept, shown again
  // from Hidden or by signing in); signing out is each account's Remove.
  func Delete(id string) error {
@@ -42,7 +89,7 @@
  	f, err := read()
  	if err != nil {
  		return err
-@@ -2230,11 +2242,11 @@
+@@ -2230,11 +2249,11 @@
  		for i := range f.Providers {
  			if f.Providers[i].ID == id {
  				f.Providers[i].Hidden = true
@@ -56,7 +103,7 @@
  	}
  	keep := f.Providers[:0]
  	found := false
-@@ -2252,7 +2264,7 @@
+@@ -2252,7 +2271,7 @@
  		return fmt.Errorf("no provider %q", id)
  	}
  	f.Providers = keep
@@ -120,7 +167,20 @@
  					unremoved = append(unremoved, unremovedJSON{ID: id, Error: err.Error()})
  					first = cmp.Or(first, err)
  				}
-@@ -3353,12 +3353,12 @@
+@@ -3008,11 +3008,7 @@
+ 				if req.StreamOff != nil {
+ 					in.StreamOff = *req.StreamOff
+ 				}
+-				add := provider.Add
+-				if req.CopyOf != "" {
+-					add = func(p provider.Provider) (string, error) { return provider.AddCopy(p, req.CopyOf) }
+-				}
+-				id, err := add(in)
++				id, err := provider.CCHConsole(r.Context()).Add(in, req.CopyOf)
+ 				if err != nil {
+ 					fail(rw, err)
+ 					return
+@@ -3353,12 +3349,12 @@
  				// the editor's picks are made from the list it shows: a
  				// model listed since, served beside the picks and unticked
  				// there, stays out (provider.SavePicks)
@@ -135,7 +195,7 @@
  						fail(rw, err)
  						return
  					}
-@@ -3653,7 +3653,7 @@
+@@ -3653,7 +3649,7 @@
  			// are moved to another
  			var err error
  			if moved, err = agent.Reseat(func() error {
@@ -144,7 +204,7 @@
  			}); err != nil {
  				fail(rw, err)
  				return
-@@ -3753,7 +3753,7 @@
+@@ -3753,7 +3749,7 @@
  			}
  		case "delete":
  			var err error

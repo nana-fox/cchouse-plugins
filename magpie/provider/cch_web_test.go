@@ -35,7 +35,15 @@ func TestCCHConsoleProviderWrites(t *testing.T) {
 		return save()
 	})
 	editor := CCHConsole(ctx)
-	if err := editor.SavePicks(p); err != nil {
+	if _, err := Add(p); err == nil || before() != empty {
+		t.Fatal("ordinary add must stay read-only")
+	}
+	if id, err := editor.Add(p, ""); err != nil || id != p.ID {
+		t.Fatal("new provider", id, err)
+	}
+	if id, err := editor.Add(p, p.ID); err != nil || id == p.ID {
+		t.Fatal("copy", id, err)
+	} else if err := editor.Delete(id); err != nil {
 		t.Fatal(err)
 	}
 	stored := before()
