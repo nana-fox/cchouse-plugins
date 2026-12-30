@@ -13,7 +13,10 @@ import (
 // CCHWeb serves the embedded browser page without launching a standalone
 // gateway, updater, web server or desktop application.
 func CCHWeb(gw *gateway.Server) http.Handler {
-	page := Handler(webHost{quit: func() {}}, gw)
+	return cchPreferences(Handler(webHost{quit: func() {}}, gw))
+}
+
+func cchPreferences(page http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A channel change via the general preferences form also starts a
 		// download. The form always sends the current channel, even for a
@@ -29,7 +32,12 @@ func CCHWeb(gw *gateway.Server) http.Handler {
 				fail(w, err)
 				return
 			}
-			if !cchSettingsAllowed(body, cur) {
+			next, err := settingsapi.Merge(body, cur, true)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if next.UpdateChannel != cur.UpdateChannel {
 				http.Error(w, "请在 cchouse 的扩展管理中更新 Magpie", http.StatusForbidden)
 				return
 			}
@@ -37,10 +45,4 @@ func CCHWeb(gw *gateway.Server) http.Handler {
 		}
 		page.ServeHTTP(w, r)
 	})
-}
-
-func cchSettingsAllowed(body []byte, cur settings.Settings) bool {
-	next, err := settingsapi.Merge(body, cur, true)
-	// Leave malformed settings to the page's normal validation.
-	return err != nil || next.UpdateChannel == cur.UpdateChannel
 }

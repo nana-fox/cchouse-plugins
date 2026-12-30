@@ -10,8 +10,9 @@ The race tests need a host C compiler. Omit `--test` for packaging alone.
 The script fetches [Magpie at 3273233a](https://github.com/yetone/magpie/tree/3273233ae53d0aa3e5f2e6ceb8bb149bfba5c143)
 (or use `--mirror PATH` with a local Git repository containing that commit).
 It applies `entry.patch`, `directory.patch`, `web.patch` and `deps.patch` and adds the files in `cli/`, `gateway/`, `gui/` and `provider/` to the corresponding upstream packages under `internal/`.
-The dependency patch selects x/net v0.62.0, x/image v0.45.0 and compress v1.20.2.
-The minimum versions required by x/net include x/crypto v0.58.0 and x/term v0.47.0.
+The dependency patch selects x/net v0.64.0, x/image v0.45.0 and compress v1.20.2.
+Minimum version selection also raises x/crypto to v0.60.0, x/sys to v0.50.0,
+x/term to v0.48.0, x/text to v0.44.0 and x/sync to v0.25.0.
 The target is Linux arm64 v8.0 with CGO disabled and build tags
 `nogui,grpcnotrace`. The icon, MIT license and third-party notices come from
 the same checkout. Compare the printed SHA-256 values across two fresh
