@@ -221,19 +221,19 @@ index 815f1b08..0ccad015 100644
  	w.srv = &http.Server{
  		Handler:           webServed(port, key, where, box, Handler(webHost{quit}, startBackend())),
 diff --git a/internal/library/ctxmode.go b/internal/library/ctxmode.go
-index 1e32b866..48ee1ff4 100644
+index 1e32b866..b64b69d8 100644
 --- a/internal/library/ctxmode.go
 +++ b/internal/library/ctxmode.go
-@@ -501,6 +501,9 @@ func ctxClaudeSet(a *agent.Agent, on bool) error {
- 		// Claude Code here by its folder alone (Claude Desktop's Code tab,
- 		// an editor's extension): its plugins are that folder's, so the
- 		// Claude Code magpie downloads installs them there for every one
-+		if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
-+			return errors.New("install Claude Code in this environment before changing context-mode")
-+		}
- 		if bin, err = ctxGetClaude(); err != nil {
- 			return err
- 		}
+@@ -256,6 +256,9 @@ func ctxCant(a *agent.Agent) (wsl string, noCLI bool) {
+ // magpie's cache, as the Claude sign-in does for a machine with none, and
+ // is its path. A var so tests never reach the network.
+ var ctxGetClaude = func() (string, error) {
++	if os.Getenv("CCH_PLUGIN_SOCKET") != "" {
++		return "", errors.New("install Claude Code in this environment before changing or updating context-mode")
++	}
+ 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+ 	defer cancel()
+ 	r, err := claudecode.Latest(ctx)
 diff --git a/internal/provider/claude_code_fetch.go b/internal/provider/claude_code_fetch.go
 index 7946134a..d6bb55e6 100644
 --- a/internal/provider/claude_code_fetch.go

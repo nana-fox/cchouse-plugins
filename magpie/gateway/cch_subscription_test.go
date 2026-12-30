@@ -71,30 +71,42 @@ func TestCCHSubscriptionTools(t *testing.T) {
 func TestCCHSubscriptionTooOld(t *testing.T) {
 	originalFetch, originalFind := claudeFetchNewer, claudeForNeed
 	defer func() { claudeFetchNewer, claudeForNeed = originalFetch, originalFind }()
-	downloads, local := 0, ""
+	downloads, lookups, local := 0, 0, ""
 	claudeFetchNewer = func(context.Context, claudecode.Need) (string, error) {
 		downloads++
 		return "", claudecode.ErrNewerDownloading
 	}
-	claudeForNeed = func(claudecode.Need) string { return local }
-	refusal := claudeTooOldIn(400, claudeTooOldCode, "Claude Code 2.1.337 does not support this model; version 2.1.990 or newer is required")
-	if refusal == nil || !refusal.need.Set() {
-		t.Fatal("expected version refusal")
-	}
-	ask := func() (int, string) {
-		return refusal.fetch(t.Context(), refusal.need, claudeCLI{path: "old"}, time.Second)
+	claudeForNeed = func(claudecode.Need) string { lookups++; return local }
+	a := newerAsk{model: "cch-too-old-fixture"}
+	defer func() {
+		claudeNeeds.Lock()
+		delete(claudeNeeds.m, a.model)
+		claudeNeeds.Unlock()
+	}()
+	ask := func(path, version, redo string) (bool, int, string) {
+		t.Helper()
+		msg := "Claude Code " + version + " does not support this model; version 2.1.990 or newer is required"
+		refusal := claudeTooOldIn(400, claudeTooOldCode, msg)
+		if refusal == nil || !refusal.need.Set() {
+			t.Fatal("expected version refusal")
+		}
+		return refusal.answer(t.Context(), a, claudeCLI{path: path}, version, msg, redo, false)
 	}
 	t.Setenv("CCH_PLUGIN_SOCKET", "unused")
-	if code, msg := ask(); downloads != 0 || code != 400 || strings.Contains(msg, "downloading") || !strings.Contains(msg, "update Claude Code in this environment") {
+	if again, code, msg := ask("old", "2.1.337", ""); again || downloads != 0 || code != 400 || strings.Contains(msg, "downloading") || !strings.Contains(msg, "update Claude Code in this environment") {
 		t.Errorf("outdated CLI: downloads=%d status=%d message=%q", downloads, code, msg)
 	}
 	local = "newer"
-	if _, msg := ask(); downloads != 0 || msg != "" {
+	if again, _, msg := ask("old", "2.1.337", ""); !again || downloads != 0 {
 		t.Errorf("existing copy: downloads=%d message=%q", downloads, msg)
+	}
+	lookups = 0
+	if again, code, msg := ask(local, "2.1.991", newerCode); again || lookups != 0 || downloads != 0 || code != 400 || !strings.Contains(msg, "update Claude Code in this environment") || strings.Contains(msg, "downloading") {
+		t.Errorf("retry refused: lookups=%d downloads=%d status=%d message=%q", lookups, downloads, code, msg)
 	}
 	t.Setenv("CCH_PLUGIN_SOCKET", "")
 	downloads, local = 0, ""
-	if code, msg := ask(); downloads != 1 || code != 503 || !strings.Contains(msg, "downloading") {
+	if again, code, msg := ask("old", "2.1.337", ""); again || downloads != 1 || code != 503 || !strings.Contains(msg, "downloading") {
 		t.Errorf("upstream control: downloads=%d status=%d message=%q", downloads, code, msg)
 	}
 }

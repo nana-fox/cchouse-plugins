@@ -16,7 +16,7 @@ REV = "885ede2bd4aec87f7617dffe77d29a94d7526879"
 UPSTREAM = "https://github.com/yetone/magpie.git"
 UPSTREAM_VERSION = "v0.1.8072"
 ADAPTER_REVISION = "r1"
-PACKAGES = ("cli", "gateway", "gui", "provider")
+PACKAGES = ("cli", "gateway", "gui", "library", "provider")
 
 
 def digest(path):

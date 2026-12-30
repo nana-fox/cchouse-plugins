@@ -13,7 +13,7 @@ packaging alone.
 The script fetches [Magpie v0.1.8072 at 885ede2b](https://github.com/yetone/magpie/tree/885ede2bd4aec87f7617dffe77d29a94d7526879)
 (or use `--mirror PATH` with a local Git repository containing that commit).
 It applies `entry.patch` and `directory.patch` and adds the files in `cli/`,
-`gateway/`, `gui/` and `provider/` to the corresponding packages under `internal/`.
+`gateway/`, `gui/`, `library/` and `provider/` to the corresponding packages under `internal/`.
 Dependencies come directly from upstream go.mod and go.sum.
 
 Package `0.1.8072` is adapter revision `r1` of upstream `v0.1.8072`.
@@ -65,7 +65,8 @@ With `CCH_PLUGIN_SOCKET` set, neither a missing CLI nor a version rejection
 starts a Claude Code download. Install or update Claude Code in the environment
 if prompted. A suitable local copy, including an earlier download allowed by
 the user's settings, can still serve a request. Adding a setup token, importing
-accounts, changing context-mode and background maintenance cannot install it.
+accounts, enabling, disabling or updating context-mode and background maintenance
+cannot install Claude Code.
 The upstream automatic download switch cannot override this policy. Turning
 the switch off also excludes earlier downloads from discovery, as upstream does.
 The explicit install command and user-initiated Claude sign-in retain the
